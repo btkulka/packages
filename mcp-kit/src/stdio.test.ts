@@ -18,7 +18,7 @@ runMain(async () => {
     version: "1.0.0",
     tools: [
       { name: "ping", inputSchema: { type: "object" }, run: () => ({ pong: true, pid: process.pid }) },
-      { name: "signal", inputSchema: { type: "object" }, run: () => { setTimeout(() => process.emit("SIGTERM"), 20); return "ok"; } },
+      { name: "signal", inputSchema: { type: "object" }, run: (a) => { setTimeout(() => process.emit(a.sig || "SIGTERM"), 20); return "ok"; } },
     ],
   });
   const h = await serveStdio(server, {
@@ -118,6 +118,17 @@ describe("serveStdio", () => {
     await c.request("tools/call", { name: "signal", arguments: {} });
     assert.equal(await c.exit, 0);
     assert.match(c.stderr(), /cleanup:SIGTERM/);
+  });
+
+  it("shuts down on SIGBREAK (Ctrl+Break, Benhäus's stop on Windows) the same way", async () => {
+    for (const sig of ["SIGINT", "SIGBREAK"]) {
+      const c = start("plain");
+      await initialized(c);
+      await c.request("tools/call", { name: "signal", arguments: { sig } });
+      assert.equal(await c.exit, 0);
+      assert.match(c.stderr(), new RegExp(`\\[mcp\\] ${sig}; shutting down`));
+      assert.match(c.stderr(), new RegExp(`cleanup:${sig}`));
+    }
   });
 
   it("exits anyway when onShutdown hangs past shutdownTimeoutMs", async () => {

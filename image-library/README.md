@@ -13,7 +13,7 @@ A library of images, videos and 3D models on disk, kept in one SQLite file. It h
 - videos as items too: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, with ffprobe's facts (length, frame size, upright for a rotated phone clip, frame rate, video and audio codecs, bitrate, container) and an ffmpeg frame for the thumbnail, both through `@btkulka/media-kit` (no ffprobe: the video still comes in, its facts blank and `error` saying why). A `<name>.json` beside a video is read like a picture's;
 - 3D models as items too: `.glb`, `.gltf`, `.obj`, and sets of OBJ parts named in a `<name>.json` (TRELLIS colour groups, Blender exports), with their triangles, vertices, textures (sizes and what they're for), vertex colours, size and parts, the concept image each came from (trellis-client's `<name>.meta.json` names it, or they share a name), and the files that go with a model when it moves or is deleted. A set's parts are one model, not one each.
 
-Several processes can share the file (WAL). Gallery runs this way: Benhäus's Gallery page holds the library, watching the folders and drawing thumbnails, while Gallery's MCP server (`D:/source/gallery`) gives Claude the same file. Each one notices the other's writes through `dataVersion()`.
+Several processes can share the file (WAL). Gallery runs this way: Benhäus's Gallery page holds the library, watching the folders and drawing thumbnails, while Gallery's MCP server (`D:/source/gallery`) gives Claude the same file. Each one notices the other's writes through `dataVersion()`, and reads which items they changed from the file's change log (`changesSince`).
 
 It never imports a driver or Electron. The app hands in node:sqlite's `DatabaseSync`, and for thumbnails, Electron's `nativeImage`. Built on `@btkulka/sqlite-store` and `@btkulka/media-kit` (which finds ffmpeg and ffprobe). ESM and CommonJS. Node 22.13+ (node:sqlite unflagged).
 
@@ -40,7 +40,7 @@ await lib.pick({ text: "Picked 2 of 8: #45 uplight-2 (D:/…/uplight-2.jpg)" });
 
 - **`openLibrary(DatabaseSync, path)`**: opens (or creates and migrates) the file with sqlite-store's pragmas (WAL, foreign keys, 5 s busy timeout) and returns a `Library`.
 - `lib.once(name, step)`: a named step that runs once per file (an app's seed collections). `lib.close()`.
-- `lib.dataVersion()`: SQLite's `data_version`, which moves when another connection commits. Poll it to notice another process's changes.
+- `lib.dataVersion()`: SQLite's `data_version`, which moves when another connection commits. Poll it to notice another process's changes, and ask `changesSince` what they were (Between processes).
 
 ### Collections
 
@@ -101,6 +101,11 @@ Versions of one thing shown as one item: a model's textured and untextured meshe
 
 ### Between processes
 
+- **The change log.** Every write to items, their tags and collections, and to tags, collections and watched folders leaves a row in the file's `changes` table. Triggers write it, in the write's own transaction, so every process that writes logs: a watcher's file coming or going, Claude's tags through the MCP server, and an older copy of this package already running, once a newer one has opened the file and added the triggers. A look (`markViewed`) and a scan's time aren't changes.
+  - `changeSeq()`: where the log is now (0 before any change).
+  - `changesSince(seq, { max = 500 })` → `ChangeSet`: `{ seq, ids, lists, full }`. `ids` are the items whose rows changed (added, edited, tagged, filed, missing, taken out), `lists` the side lists that moved with them (`info`, `tags`, `collections`, `watches`). `full` says to read everything: more than `max` items, a collection moved (what's under another one changed), or the log no longer reaches back to `seq`. Hand `seq` to the next call.
+  - It prunes itself: every 256th change drops those past the newest 1,000, or older than a day.
+  - The pattern: when `dataVersion()` moves (another process committed), or a watcher's `onChange` fires, read `changesSince(last)` and refresh only those items.
 - `requestView({ collectionId?, text?, imageId?, compare? })` / `takeViewRequest(maxAgeMs)`: one process asks the page showing the library to show something (Claude's `open_gallery`).
 - `heartbeat()` / `windowAlive(withinMs)`: whether the process holding the library is up.
 

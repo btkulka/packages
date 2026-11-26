@@ -297,6 +297,24 @@ export interface LibraryInfo {
   models: string[];
 }
 
+/** A side list a change moved: listTags, listCollections, listWatches, or info()'s counts. */
+export type ChangeList = "info" | "tags" | "collections" | "watches";
+
+/** What changed in the library since a point in its change log, whoever wrote it (Library.changesSince). */
+export interface ChangeSet {
+  /** Where the log is now: the seq to ask from next time. */
+  seq: number;
+  /** Items whose rows changed: added, edited, tagged, filed, gone missing, or taken out of the library. */
+  ids: number[];
+  /** The side lists that moved with them (a new tag, a collection's count, a watched folder). */
+  lists: ChangeList[];
+  /**
+   * Read everything instead: more items changed than asked for, a collection moved (what's under another one
+   * changed), or the log no longer reaches back that far. ids and lists are empty then.
+   */
+  full: boolean;
+}
+
 /** What another process asked the page showing the library to show (Claude, through an MCP server). */
 export interface ViewRequest {
   collectionId?: number | null;

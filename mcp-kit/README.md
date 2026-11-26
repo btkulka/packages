@@ -106,7 +106,7 @@ const server = createToolServer({
 Connects a `StdioServerTransport` to a `Server` or `McpServer`, then shuts down cleanly on whichever comes first:
 
 - stdin EOF / close, or the parent pid is gone (the watchdog, polled every 2 s; on by default);
-- SIGINT / SIGTERM (on by default).
+- SIGINT / SIGTERM / SIGBREAK (on by default). SIGBREAK is Ctrl+Break on Windows: Benhäus sends it to stop a server it started with no window, since Ctrl+C and a plain `taskkill` can't reach one.
 
 Shutting down: log `[mcp] <reason>; shutting down` to stderr, `await onShutdown(reason)`, `await server.close()` (which fires the server's `onclose`), then `process.exit(0)`. The hook plus close get `shutdownTimeoutMs` (default 5000); past that it exits anyway. Runs once.
 

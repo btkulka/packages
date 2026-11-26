@@ -5,6 +5,8 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { keyValueStore, migrate, openDatabase, placeholders, runOnce, transaction, type KeyValueStore } from "@btkulka/sqlite-store";
 import type {
   AddResult,
+  ChangeList,
+  ChangeSet,
   CollectionInfo,
   ConceptLink,
   ItemKind,
@@ -146,7 +148,58 @@ const MIGRATIONS = [
   ALTER TABLE images ADD COLUMN views INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE images ADD COLUMN viewed_at TEXT;
   `,
+  // The change log. Every write to items, their tags and collections, and to the tags, collections and watched
+  // folders leaves a row here from a trigger, in the write's own transaction, so every process that writes the
+  // file logs (an older copy of this package too, once a newer one has added the triggers). Another process
+  // reads what changed with changesSince instead of reading everything. item: the item whose row changed;
+  // lists: the side lists that moved, or "all" (a collection moved, so what's under another one changed).
+  // A look (views) isn't a change. Every 256th row prunes those past the newest 1,000, or older than a day.
+  `
+  CREATE TABLE changes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL DEFAULT ${NOW},
+    item INTEGER,
+    lists TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TRIGGER changes_images_insert AFTER INSERT ON images BEGIN INSERT INTO changes (item, lists) VALUES (new.id, 'info'); END;
+  CREATE TRIGGER changes_images_update AFTER UPDATE ON images WHEN new.views IS old.views AND new.viewed_at IS old.viewed_at
+  BEGIN
+    INSERT INTO changes (item, lists) VALUES (new.id, CASE WHEN new.missing IS NOT old.missing THEN 'info tags collections' WHEN new.kind IS NOT old.kind OR new.model IS NOT old.model THEN 'info' ELSE '' END);
+  END;
+  CREATE TRIGGER changes_images_delete AFTER DELETE ON images BEGIN INSERT INTO changes (item, lists) VALUES (old.id, 'info'); END;
+  CREATE TRIGGER changes_image_tags_insert AFTER INSERT ON image_tags BEGIN INSERT INTO changes (item, lists) VALUES (new.image_id, 'tags'); END;
+  CREATE TRIGGER changes_image_tags_delete AFTER DELETE ON image_tags BEGIN INSERT INTO changes (item, lists) VALUES (old.image_id, 'tags'); END;
+  CREATE TRIGGER changes_collection_images_insert AFTER INSERT ON collection_images BEGIN INSERT INTO changes (item, lists) VALUES (new.image_id, 'collections'); END;
+  CREATE TRIGGER changes_collection_images_delete AFTER DELETE ON collection_images BEGIN INSERT INTO changes (item, lists) VALUES (old.image_id, 'collections'); END;
+  CREATE TRIGGER changes_tags_insert AFTER INSERT ON tags BEGIN INSERT INTO changes (lists) VALUES ('info tags'); END;
+  CREATE TRIGGER changes_tags_update AFTER UPDATE ON tags
+  BEGIN
+    INSERT INTO changes (lists) VALUES ('tags');
+    INSERT INTO changes (item, lists) SELECT image_id, 'tags' FROM image_tags WHERE tag_id = new.id;
+  END;
+  CREATE TRIGGER changes_tags_delete AFTER DELETE ON tags BEGIN INSERT INTO changes (lists) VALUES ('info tags'); END;
+  CREATE TRIGGER changes_collections_insert AFTER INSERT ON collections BEGIN INSERT INTO changes (lists) VALUES ('info collections'); END;
+  CREATE TRIGGER changes_collections_update AFTER UPDATE ON collections
+  BEGIN
+    INSERT INTO changes (lists) VALUES (CASE WHEN new.parent_id IS NOT old.parent_id THEN 'all' ELSE 'collections' END);
+  END;
+  CREATE TRIGGER changes_collections_delete AFTER DELETE ON collections BEGIN INSERT INTO changes (lists) VALUES ('info collections'); END;
+  CREATE TRIGGER changes_watches_insert AFTER INSERT ON watches BEGIN INSERT INTO changes (lists) VALUES ('info watches'); END;
+  CREATE TRIGGER changes_watches_update AFTER UPDATE ON watches
+  WHEN new.folder IS NOT old.folder OR new.collection_id IS NOT old.collection_id OR new.recursive IS NOT old.recursive OR new.enabled IS NOT old.enabled
+  BEGIN
+    INSERT INTO changes (lists) VALUES ('watches');
+  END;
+  CREATE TRIGGER changes_watches_delete AFTER DELETE ON watches BEGIN INSERT INTO changes (lists) VALUES ('info watches'); END;
+  CREATE TRIGGER changes_prune AFTER INSERT ON changes WHEN new.seq % 256 = 0
+  BEGIN
+    DELETE FROM changes WHERE seq <= new.seq - 1000 OR at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day');
+  END;
+  `,
 ];
+
+/** How many changed items changesSince names before it says to read everything instead. */
+const CHANGES_MAX = 500;
 
 /** node:sqlite's DatabaseSync, handed in by the app (the package never imports a driver). */
 export type SqliteDriver = typeof DatabaseSync;
@@ -257,6 +310,43 @@ export class Library {
   dataVersion(): number {
     // Prepared once: Benhäus asks every second.
     return Number(this.get("PRAGMA data_version")?.data_version);
+  }
+
+  /** Where the change log is now: its last change's seq (0 before any). Ask changesSince from here. */
+  changeSeq(): number {
+    return Number(this.get("SELECT seq FROM sqlite_sequence WHERE name = 'changes'")?.seq ?? 0);
+  }
+
+  /**
+   * What changed since `seq` (an earlier changeSeq, or the last ChangeSet's seq), written by any process: the items
+   * whose rows changed and the side lists that moved. `full` when it can't say in a few ids: more than `max` items
+   * (500), a collection moved, or the log no longer reaches back to `seq` (it keeps the newest 1,000, a day at most).
+   */
+  changesSince(seq: number, o: { max?: number } = {}): ChangeSet {
+    const max = o.max ?? CHANGES_MAX;
+    // One snapshot, read only: a write committing meanwhile is in the next one.
+    return transaction(
+      this.db,
+      (): ChangeSet => {
+        const now = this.changeSeq();
+        const all: ChangeSet = { seq: now, ids: [], lists: [], full: true };
+        if (seq === now) return { ...all, full: false };
+        // A seq ahead of the log is from another file (or this one restored): it says nothing here.
+        if (!(seq >= 0 && seq < now)) return all;
+        const range = "seq > ? AND seq <= ?";
+        // Pruned past it: what changed in between isn't known any more.
+        if (Number(this.get(`SELECT count(*) n FROM changes WHERE ${range}`, seq, now)?.n) < now - seq) return all;
+        const lists = new Set<ChangeList>();
+        for (const r of this.all(`SELECT DISTINCT lists FROM changes WHERE ${range}`, seq, now))
+          for (const l of String(r.lists).split(" ")) {
+            if (l === "all") return all;
+            if (l) lists.add(l as ChangeList);
+          }
+        const ids = this.all(`SELECT DISTINCT item FROM changes WHERE ${range} AND item IS NOT NULL LIMIT ?`, seq, now, max + 1).map((r) => Number(r.item));
+        return ids.length > max ? all : { seq: now, ids, lists: [...lists], full: false };
+      },
+      { mode: "deferred" },
+    );
   }
 
   info(): LibraryInfo {

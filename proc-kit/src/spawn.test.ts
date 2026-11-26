@@ -126,6 +126,16 @@ test("runAndExit passes env and exits 0 on success", () => {
   assert.equal(spawnSync(process.execPath, ["-e", script]).status, 0);
 });
 
+test("runAndExit waits for the child through SIGBREAK as through SIGINT (the console sends both to the child too)", () => {
+  const script =
+    `require(${JSON.stringify(cjs)}).runAndExit(process.execPath, ['-e', "setTimeout(() => process.exit(5), 300)"]);` +
+    `process.emit('SIGINT'); process.emit('SIGBREAK');` +
+    `console.log('listening', process.listenerCount('SIGINT'), process.listenerCount('SIGBREAK'));`;
+  const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
+  assert.equal(r.status, 5);
+  assert.match(r.stdout, /listening 1 1/);
+});
+
 test("runAndExit exits 1 and says why when the program can't start", () => {
   const script = `require(${JSON.stringify(cjs)}).runAndExit('proc-kit-no-such-program-xyz', [])`;
   const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });

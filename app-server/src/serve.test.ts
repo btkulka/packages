@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -102,4 +103,29 @@ test("before answers first; every address shares the handler", async () => {
   assert.equal(await (await fetch(`${base}/_hello`)).text(), "hello");
   assert.ok(app.servers.length >= 1);
   assert.ok(app.hosts.includes("127.0.0.1"));
+});
+
+test("SIGBREAK (Benhäus's Ctrl+Break on Windows) stops it as SIGINT does: onClose runs, then exit 0", async () => {
+  // A real app in a child process, which signals itself once it's listening.
+  const kit = new URL("./index.js", import.meta.url).href;
+  for (const sig of ["SIGINT", "SIGBREAK"]) {
+    const port = await freePortNumber();
+    const code = `
+      import { startApp } from ${JSON.stringify(kit)};
+      const log = { info: (m) => console.log(m), warn: () => {}, error: () => {} };
+      await startApp({
+        name: "Sig", version: "0", port: ${port}, hosts: ["127.0.0.1"], root: ".", distDir: ".", prod: true, log, api: () => false, freeFirst: false,
+        onListening: () => setTimeout(() => process.emit(${JSON.stringify(sig)}), 20),
+        onClose: () => console.log("closed"),
+      });
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const exitCode = await new Promise((r) => child.once("exit", r));
+    assert.equal(exitCode, 0, out);
+    assert.match(out, new RegExp(`Sig: ${sig}, stopping`));
+    assert.match(out, /closed/);
+  }
 });

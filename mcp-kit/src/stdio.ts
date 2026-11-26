@@ -15,7 +15,7 @@ export interface StdioOptions {
    * Default true. Pass `{ intervalMs }` to change the poll, `false` for none.
    */
   watchdog?: boolean | { intervalMs?: number };
-  /** Shut down on SIGINT and SIGTERM. Default true. */
+  /** Shut down on SIGINT, SIGTERM and SIGBREAK (Ctrl+Break on Windows). Default true. */
   signals?: boolean;
   /** Clean-up to run before the server closes (close a database, a browser). Awaited, up to `shutdownTimeoutMs`. */
   onShutdown?: (reason: string) => void | Promise<void>;
@@ -37,7 +37,7 @@ export interface StdioHandle {
 
 /**
  * Serve `server` over stdio: connect a StdioServerTransport, then shut down
- * cleanly when stdin ends, the parent dies, or SIGINT/SIGTERM arrives.
+ * cleanly when stdin ends, the parent dies, or SIGINT/SIGTERM/SIGBREAK arrives.
  * Rejects if the transport can't connect.
  */
 export async function serveStdio(server: Connectable, opts: StdioOptions = {}): Promise<StdioHandle> {
@@ -83,7 +83,8 @@ export async function serveStdio(server: Connectable, opts: StdioOptions = {}): 
     cleanups.push(installParentWatchdog({ intervalMs, onOrphan: (reason) => void shutdown(`parent gone (${reason})`) }));
   }
   if (opts.signals !== false) {
-    for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    // SIGBREAK is Ctrl+Break: how Benhäus asks a windowless server to stop on Windows.
+    for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK"] as const) {
       const on = () => void shutdown(sig);
       process.on(sig, on);
       cleanups.push(() => process.off(sig, on));

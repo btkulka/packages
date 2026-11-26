@@ -78,9 +78,10 @@ export interface RunAndExitOptions {
  * (`node scripts/run.mjs dev` → electron-vite with a clean env).
  *
  * Ctrl+C reaches the child straight from the terminal, so this process ignores
- * SIGINT and waits for the child to finish instead of dying first. SIGTERM and
- * SIGHUP sent only to this process are passed on. A child killed by a signal
- * exits this process with 1.
+ * SIGINT and waits for the child to finish instead of dying first. The same for
+ * Ctrl+Break (SIGBREAK, Windows), which Benhäus sends to the whole console to
+ * stop a server. SIGTERM and SIGHUP sent only to this process are passed on. A
+ * child killed by a signal exits this process with 1.
  */
 export function runAndExit(command: string, args: string[] = [], opts: RunAndExitOptions = {}): ChildProcess {
   const child = nodeSpawn(command, args, { cwd: opts.cwd, env: opts.env, shell: opts.shell, stdio: "inherit" });
@@ -95,6 +96,7 @@ export function runAndExit(command: string, args: string[] = [], opts: RunAndExi
     }
   };
   process.on("SIGINT", ignore);
+  process.on("SIGBREAK", ignore);
   process.on("SIGTERM", forward);
   process.on("SIGHUP", forward);
   child.on("exit", (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
