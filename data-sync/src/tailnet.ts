@@ -93,7 +93,10 @@ export function parseTailscaleStatus(json: string): Tailnet {
 export function tailnet(options: { cli?: string; socket?: string; timeoutMs?: number } = {}): Promise<Tailnet> {
   const args = [...(options.socket ? ["--socket", options.socket] : []), "status", "--json"];
   return new Promise((resolve) => {
-    execFile(options.cli ?? tailscaleCli(), args, { timeout: options.timeoutMs ?? 4000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+    // The Mac app's binary is the CLI only when it thinks a terminal ran it; from an app opened in the Dock (Benhäus)
+    // it tries to start the GUI and fails, which read as "no Tailscale". TAILSCALE_BE_CLI is Tailscale's own switch.
+    const env = { ...process.env, TAILSCALE_BE_CLI: "1" };
+    execFile(options.cli ?? tailscaleCli(), args, { env, timeout: options.timeoutMs ?? 4000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
       if (err && !stdout) return resolve({ self: null, peers: [] });
       try {
         resolve(parseTailscaleStatus(String(stdout)));

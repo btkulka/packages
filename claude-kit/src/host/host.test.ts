@@ -672,4 +672,50 @@ describe("httpHandler", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("picks up a turn the app's last run cut off, and only once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-kit-"));
+    const run = () => {
+      const fake = fakeSdk();
+      return { ...fake, host: new ChatHost({ sdk: async () => fake.sdk, dataDir: dir, app: "test/0", folder: tmpdir() }) };
+    };
+    try {
+      const first = run();
+      await first.host.send("do the long thing");
+      await tick();
+      // The app quits mid-turn.
+      first.host.dispose();
+
+      const second = run();
+      assert.deepEqual(second.host.resumeInterrupted(), [second.host.chatState().id]);
+      await tick(60);
+      assert.equal(second.queries.length, 1);
+      assert.equal(second.queries[0].options.resume, "s1");
+      assert.match(String(second.queries[0].got[0].message.content), /cut it off/);
+      const now = second.host.chatState();
+      assert.equal(now.status, "working");
+      assert.ok(now.items.some((i) => i.kind === "note" && /Picked back up/.test(i.text)));
+      assert.ok(!now.items.some((i) => i.kind === "you"));
+      // Cut off again: a note, not a second pick-up.
+      second.host.dispose();
+
+      const third = run();
+      assert.deepEqual(third.host.resumeInterrupted(), []);
+      await tick(60);
+      assert.equal(third.queries.length, 0);
+      assert.ok(third.host.chatState().items.some((i) => i.kind === "note" && /Say carry on/.test(i.text)));
+      // A turn that finished leaves nothing to pick up.
+      await third.host.send("something quick");
+      await tick();
+      third.queries[0].say({ type: "result", subtype: "success", is_error: false, result: "" });
+      await tick();
+      third.host.dispose();
+
+      const fourth = run();
+      assert.deepEqual(fourth.host.resumeInterrupted(), []);
+      fourth.host.dispose();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

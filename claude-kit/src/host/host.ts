@@ -64,6 +64,8 @@ const BLOCKS_NOTE = `To have the person pick an image (one carousel, or a group 
 
 type Value<T> = T | (() => T);
 const val = <T>(v: Value<T>): T => (typeof v === "function" ? (v as () => T)() : v);
+/** A time of day, as a note or Claude reads it: "14:05". */
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export interface ChatNotice {
   kind: "needs" | "info";
@@ -149,7 +151,8 @@ export interface ChatHostOptions {
   idleMs?: number;
 }
 
-type SavedChat = { id: string; title?: string; about?: string; context?: string; sessionId?: string; folder: string; model?: string; mode?: ClaudeMode };
+/** `turn`: when the turn it was on began, while one is (what resumeInterrupted picks up after a restart); `resumed`: that turn was itself one picked up so. */
+type SavedChat = { id: string; title?: string; about?: string; context?: string; sessionId?: string; folder: string; model?: string; mode?: ClaudeMode; turn?: string; resumed?: boolean };
 type Saved = { current?: string; chats: SavedChat[]; picked?: { model?: string; mode?: ClaudeMode } };
 type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
@@ -245,6 +248,12 @@ type Chat = {
   stale: boolean;
   /** Its session's slash commands, as it last said; read again with its next session. */
   commands?: SlashCommandLike[];
+  /** When the turn it's on began (saved, so a restart can tell it was cut off). */
+  turnSince?: number;
+  /** The app's last run ended while it was on a turn begun then: resumeInterrupted's to pick up. */
+  cutOff?: number;
+  /** The turn it's on was picked up after a restart; cut off again, it isn't picked up a second time. */
+  turnResumed: boolean;
 };
 
 export class ChatHost {
@@ -368,7 +377,10 @@ export class ChatHost {
   }
 
   private save() {
-    const list: SavedChat[] = [...this.chats.values()].map((c) => ({ id: c.id, title: c.title, about: c.state.about, context: c.context, sessionId: c.state.sessionId, folder: c.state.folder, model: c.state.pickedModel, mode: c.state.mode }));
+    const list: SavedChat[] = [...this.chats.values()].map((c) => {
+      const turn = c.turnSince ?? c.cutOff;
+      return { id: c.id, title: c.title, about: c.state.about, context: c.context, sessionId: c.state.sessionId, folder: c.state.folder, model: c.state.pickedModel, mode: c.state.mode, ...(turn ? { turn: new Date(turn).toISOString(), ...(c.turnResumed ? { resumed: true } : {}) } : {}) };
+    });
     try {
       mkdirSync(this.opts.dataDir, { recursive: true });
       writeFileSync(this.file, JSON.stringify({ current: this.current, chats: list, picked: this.picked } satisfies Saved, null, 2), "utf8");
@@ -467,6 +479,8 @@ export class ChatHost {
       sent: [],
       loaded: !o.sessionId,
       stale: false,
+      cutOff: o.turn ? Date.parse(o.turn) || undefined : undefined,
+      turnResumed: Boolean(o.resumed),
     };
   }
 
@@ -575,7 +589,11 @@ export class ChatHost {
         if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.setStream(c, c.stream + ev.delta.text);
         else if (ev?.type === "message_start") {
           // A turn Claude Code started by itself (a background job ended, and Claude carries on) is working all the same.
-          if (c.state.status === "ready") this.set(c, { status: "working" });
+          if (c.state.status === "ready") {
+            c.turnSince = Date.now();
+            this.save();
+            this.set(c, { status: "working" });
+          }
           this.setStream(c, "", true);
         }
         return;
@@ -604,6 +622,11 @@ export class ChatHost {
           i.kind !== "tool" ? i : { ...i, state: i.state === "running" ? ("done" as const) : i.state, ...(i.block?.state === "waiting" ? { block: settled(i.block, expiredOutcome("The turn ended without an answer.")) } : {}) },
         );
         this.set(c, { status: queued ? "working" : "ready", activity: undefined, items });
+        if (!queued) {
+          c.turnSince = undefined;
+          c.turnResumed = false;
+          this.save();
+        }
         if (c.stopping) {
           c.stopping = false;
           this.note(c, "Stopped.");
@@ -1001,6 +1024,8 @@ export class ChatHost {
       : words;
     c.context = undefined;
     if (!c.title) this.titleFrom(c, t || (images.length === 1 ? "An image" : images.length ? `${images.length} images` : files.length === 1 ? files[0].name : `${files.length} files`));
+    c.turnSince ??= Date.now();
+    c.cutOff = undefined;
     this.save();
     this.push(c, { kind: "you", id: this.nextId(), text: t, images: images.length ? images.map((i) => i.image) : undefined, files: files.length ? files : undefined, ...(from ? { from } : {}) });
     this.set(c, { status: "working", error: undefined });
@@ -1212,6 +1237,10 @@ export class ChatHost {
       this.set(c, { status: "off", activity: undefined });
       this.note(c, "Continued in a terminal. Send a message here to pick it back up.");
     }
+    // A turn it was on is the terminal's now, not one for a restart to pick up.
+    c.turnSince = c.cutOff = undefined;
+    c.turnResumed = false;
+    this.save();
     // What the terminal adds comes in when it's picked back up.
     if (sessionId) c.stale = true;
     (this.opts.openTerminal ?? openTerminal)(folder, command);
@@ -1300,6 +1329,57 @@ export class ChatHost {
   /** Claude Code signed in: every chat that had stopped is ready again, and picks its conversation back up at its next message. */
   restartStopped() {
     for (const c of this.chats.values()) if (c.state.status === "error" && !c.session) this.set(c, { status: "off", error: undefined });
+  }
+
+  /** A note on a chat's conversation from the app (something it did for Claude, like a hook's): shown, not sent to Claude, and not kept in the transcript. */
+  addNote(ref: string, text: string): void {
+    this.note(this.find(ref), text);
+  }
+
+  /**
+   * The chats whose turn the app's last run cut short (it quit, crashed or
+   * updated mid-turn), each picked back up: its session resumes and Claude is
+   * told the turn was cut off, to check what got done before carrying on. A
+   * turn cut off more than `withinMs` ago (two hours) or one already picked up
+   * once (so a turn that restarts the app doesn't go round) gets a note saying
+   * so instead. Call it once the app is ready for sessions (its MCP servers
+   * up). Returns the ids of the chats picked up.
+   */
+  resumeInterrupted(o: { withinMs?: number; message?: (since: Date) => string } = {}): string[] {
+    const within = o.withinMs ?? 2 * 60 * 60_000;
+    const picked: string[] = [];
+    for (const c of this.chats.values()) {
+      const at = c.cutOff;
+      if (!at) continue;
+      c.cutOff = undefined;
+      if (!c.state.sessionId) continue;
+      const again = c.turnResumed;
+      c.turnResumed = false;
+      if (again || Date.now() - at > within) void this.loadHistory(c).then(() => this.note(c, `A restart cut off the turn begun at ${clock(at)}. Say carry on to pick it back up.`));
+      else {
+        picked.push(c.id);
+        void this.resumeTurn(c, at, o.message);
+      }
+    }
+    this.save();
+    return picked;
+  }
+
+  private async resumeTurn(c: Chat, at: number, message?: (since: Date) => string) {
+    // The conversation read in first, so the note comes after it.
+    await this.loadHistory(c);
+    if (!this.chats.has(c.id) || c.session || c.state.status === "working") return;
+    const text =
+      message?.(new Date(at)) ??
+      `The app closed (quit, crashed or updated) while you were on the turn begun at ${clock(at)}, and cut it off. Check what actually got done (files written, commands run, anything half-applied) before redoing any of it, then carry on where you left off. If finishing it no longer makes sense, say so in a line instead.`;
+    this.note(c, `Picked back up after a restart cut off the turn begun at ${clock(at)}.`);
+    // In the context tag, so read back from the transcript it's no message of the person's.
+    c.early.push(this.context.wrap("", text));
+    c.turnSince = at;
+    c.turnResumed = true;
+    this.save();
+    this.set(c, { status: "working", error: undefined });
+    void this.startChat(c);
   }
 
   /** Claude Code signed out: every session goes, so a chat's next turn starts a fresh one with whatever sign-in there is then. */
