@@ -1,0 +1,43 @@
+{
+  "name": "@btkulka/claude-usage",
+  "version": "0.1.0",
+  "description": "Claude usage by project, priced: Claude Code transcript lines and claude.ai exports read into tokens by day and model, API list prices (cache writes 5m/1h, fast mode), billing periods from a plan's start day, items split across projects, each period's flat fee shared out by usage, and an owed ledger between the parties who pay. Pure and browser-safe (no node:* imports); Benhäus's Claude page and the portable claude-usage skill both run on it.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "claude-usage"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "skill": "node cli/build-skill.mjs",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

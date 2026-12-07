@@ -83,4 +83,4 @@ Every failure is a `NotionError` (an `HttpError` from http-kit, so `status`, `bo
 
 ## Working on it
 
-`npm run build` here (or in the packages home), `npm test` runs `src/*.test.ts` against a fake `fetch`; nothing talks to Notion. Source imports use `.js` extensions; no `import.meta` or top-level `await` (the CommonJS build needs neither). Benhäus (`src/main/notion.ts`) is the first consumer: Settings › Accounts › Notion checks the token with `me()`, and its `search_notion` and `read_notion` MCP tools read Ben's own workspace for Claude.
+`npm run build` here (or in the packages home), `npm test` runs `src/*.test.ts` against a fake `fetch`; nothing talks to Notion. Source imports use `.js` extensions; no `import.meta` or top-level `await` (the CommonJS build needs neither). Benhäus (`src/main/notion.ts`) is the first consumer: Settings › Accounts › Notion checks the token with `me()`, and its `notion` MCP tool (action=search and action=read) reads Ben's own workspace for Claude.

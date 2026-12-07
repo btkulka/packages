@@ -1,6 +1,6 @@
 // The shapes Benhäus's tools return (benhaus src/main/google.ts and mcp/tools.ts), in its own field names.
 
-export type BenhausVertical = "haus" | "gt" | "fm" | "delphi" | "nhi" | "personal" | "ai" | "games" | "utilities" | "adult" | "artifacts";
+export type BenhausVertical = "haus" | "gt" | "fm" | "delphi" | "nhi" | "personal" | "pro" | "ai" | "games" | "utilities" | "adult" | "artifacts";
 
 /* ---------------------------------------------------------------- google */
 
@@ -159,6 +159,60 @@ export interface CalendarEventsResult {
   to: string;
   events: CalendarEvent[];
   errors?: { calendar?: string; account?: string; error: string }[];
+}
+
+/** calendar_event action=create: a title and a start, or `text` for Google's quick add ("Lunch with Sam tomorrow 1pm"). */
+export interface CreateEventInput {
+  /** Required when more than one Google account is connected. */
+  account?: string;
+  /** Default the account's main calendar. */
+  calendarId?: string;
+  title?: string;
+  /** Used when there's no title. */
+  text?: string;
+  /** A Date, an ISO time (one without an offset is Central), or a date for all day. */
+  start?: Date | string;
+  /** Default an hour after start, or the next day for all day. */
+  end?: Date | string;
+  allDay?: boolean;
+  location?: string;
+  description?: string;
+  /** Guest emails; each gets Google's invitation. */
+  attendees?: string[];
+  /** Add a Google Meet link. */
+  meet?: boolean;
+}
+
+/** calendar_event action=update: only what's given changes; a new start alone keeps the event's length. */
+export interface UpdateEventInput {
+  account: string;
+  calendarId?: string;
+  eventId: string;
+  title?: string;
+  start?: Date | string;
+  end?: Date | string;
+  allDay?: boolean;
+  location?: string;
+  description?: string;
+  /** The whole list; new guests get Google's invitation. */
+  attendees?: string[];
+  /** Email the guests. Default: when there are any. */
+  notify?: boolean;
+}
+
+/** calendar_event action=delete: one occurrence. */
+export interface DeleteEventInput {
+  account: string;
+  calendarId?: string;
+  eventId: string;
+  /** Email the guests. Default true. */
+  notify?: boolean;
+}
+
+export interface DeleteEventResult {
+  deleted: string;
+  account: string;
+  calendar: string;
 }
 
 /* --------------------------------------------------------- notifications */

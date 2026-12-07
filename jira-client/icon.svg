@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>jira-client: Jira Cloud's issues, counts and search for Ben's apps</title>
+  <!-- Designed on the Claude Design canvas "Atlassian Hub icons" (https://claude.ai/artifact/UUkLNvNfU35iHBMMWtTax6)
+       with the Benhäus design system:
+       the app-icon plate in the Professional vertical's cognac. -->
+  <defs>
+    <clipPath id="sq"><rect width="256" height="256" rx="57"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d1d22"/><stop offset="1" stop-color="#040405"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="128" cy="124" r="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d3987f" stop-opacity="0.30"/><stop offset="1" stop-color="#9d624b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pool" cx="128" cy="62" r="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe3d6" stop-opacity="0.22"/><stop offset="1" stop-color="#d3987f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="face" x1="64" y1="56" x2="192" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe3d6"/><stop offset="0.5" stop-color="#d3987f"/><stop offset="1" stop-color="#9d624b"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/><stop offset="0.3" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <path id="ticket" d="M70 76H139A13 13 0 0 0 165 76H186A16 16 0 0 1 202 92V164A16 16 0 0 1 186 180H165A13 13 0 0 0 139 180H70A16 16 0 0 1 54 164V92A16 16 0 0 1 70 76Z"/>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <rect width="256" height="256" fill="url(#halo)"/>
+    <ellipse cx="128" cy="200" rx="66" ry="10" fill="#000000" opacity="0.6" filter="url(#blur)"/>
+    <!-- A ticket, its stub torn along the notches: one issue. It casts the same shadow the monogram icons do. -->
+    <g transform="translate(0 8)" fill="#000000" opacity="0.45"><use href="#ticket"/></g>
+    <g fill="url(#face)"><use href="#ticket"/></g>
+    <!-- The issue's title and a line of it, and the perforation, cut from the face. -->
+    <g fill="#573223" fill-opacity="0.6">
+      <rect x="76" y="104" width="44" height="12" rx="6"/>
+      <rect x="76" y="128" width="44" height="8" rx="4"/>
+      <rect x="76" y="146" width="30" height="8" rx="4"/>
+      <circle cx="152" cy="104" r="4"/><circle cx="152" cy="122" r="4"/><circle cx="152" cy="140" r="4"/><circle cx="152" cy="158" r="4"/>
+    </g>
+    <rect width="256" height="256" fill="url(#pool)"/>
+    <rect x="0.5" y="0.5" width="255" height="255" rx="56.5" fill="none" stroke="url(#edge)" stroke-width="1"/>
+  </g>
+</svg>

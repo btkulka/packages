@@ -1,0 +1,87 @@
+{
+  "name": "@btkulka/bitbucket-client",
+  "version": "0.1.0",
+  "description": "Bitbucket Cloud's REST API 2.0 for Ben's apps: the Atlassian account email and an API token in (app passwords ended July 2026), then who you are, a workspace's repositories, a repository's pull requests, the pull requests you opened across a workspace, and your review queue (open pull requests where you're a reviewer, across your most recently updated repositories, with the ones still waiting on you), paging followed only on api.bitbucket.org. Built on http-kit (timeouts, Retry-After on 429, backoff on 5xx and network errors), with a typed BitbucketError carrying Bitbucket's message and detail. Browser-safe: no node:* imports, no Buffer.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "bitbucket-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "Bitbucket",
+      "docs": "https://id.atlassian.com/manage-profile/security/api-tokens",
+      "fields": [
+        {
+          "name": "email",
+          "label": "Atlassian account email",
+          "secret": false,
+          "env": "BITBUCKET_EMAIL",
+          "placeholder": "you@company.com"
+        },
+        {
+          "name": "token",
+          "label": "API token (with Bitbucket scopes)",
+          "secret": true,
+          "env": "BITBUCKET_API_TOKEN"
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://api.bitbucket.org/2.0/user",
+        "basicAuth": [
+          "email",
+          "token"
+        ],
+        "expect": [
+          200
+        ],
+        "hints": [
+          {
+            "status": 401,
+            "message": "Bitbucket didn't accept the email and API token. The user is your Atlassian account email, not your Bitbucket username, and the token has to be one made for Bitbucket (\"Create API token with scopes\", app Bitbucket). App passwords stopped working on July 28 2026."
+          },
+          {
+            "status": 403,
+            "message": "The token signs in but can't read your account: make a new one with the Bitbucket scopes read:user, read:workspace, read:repository and read:pullrequest."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

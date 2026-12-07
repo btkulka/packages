@@ -1,0 +1,85 @@
+{
+  "name": "@btkulka/dx-client",
+  "version": "0.1.0",
+  "description": "DX's Web API (getdx.com) for Ben's apps: a personal access token in, then who it signs in as (with their team), teams (the list, one team, the team a set of people make), snapshots (the list, the newest completed one) and a snapshot's DXI scores with their drivers, plus any other method by name. Every answer's `ok` is checked, since DX can say no with a 200. Built on http-kit (timeouts, Retry-After on 429, backoff on 5xx and network errors), with a typed DxError carrying DX's error code. Browser-safe: no node:* imports, no Buffer.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "dx-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "DX",
+      "docs": "https://docs.getdx.com/personal-access-tokens/",
+      "fields": [
+        {
+          "name": "token",
+          "label": "Personal access token (with snapshots:read)",
+          "secret": true,
+          "env": "DX_API_TOKEN"
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://api.getdx.com/auth.whoami",
+        "headers": {
+          "Authorization": "Bearer {token}"
+        },
+        "expect": [
+          200
+        ],
+        "hints": [
+          {
+            "status": 200,
+            "match": "invalid_auth",
+            "message": "DX answered but didn't accept the token (invalid_auth): it may have expired, since DX tokens can't be extended. Make a new one in DX › Settings › Personal access tokens."
+          },
+          {
+            "status": 200,
+            "match": "not_authed",
+            "message": "DX answered but saw no token (not_authed): paste it again."
+          },
+          {
+            "status": 401,
+            "message": "DX didn't accept the token: it may have expired, since DX tokens can't be extended. Make a new one in DX › Settings › Personal access tokens, with the snapshots:read scope."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

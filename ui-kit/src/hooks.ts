@@ -1,4 +1,18 @@
-import { useCallback, useEffect, useRef, type MutableRefObject, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore, type MutableRefObject, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type Ref } from "react";
+
+const WIDE = "(min-width: 900px)";
+const onWide = (cb: () => void) => {
+  if (typeof matchMedia !== "function") return () => {};
+  const m = matchMedia(WIDE);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+};
+const isWide = () => typeof matchMedia === "function" && matchMedia(WIDE).matches;
+
+/** Whether the wide (desktop) layout is showing, following the window across 900px. */
+export function useWideLayout(): boolean {
+  return useSyncExternalStore(onWide, isWide, () => false);
+}
 
 export function cx(...parts: unknown[]): string {
   return parts.filter((p): p is string => typeof p === "string" && p.length > 0).join(" ");

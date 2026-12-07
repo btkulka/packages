@@ -1,0 +1,91 @@
+{
+  "name": "@btkulka/github-client",
+  "version": "0.1.0",
+  "description": "GitHub's REST API for Ben's apps: a personal access token in, then who it signs in as, issue and pull request search (a page, or just the count for a tile), notifications (a page, or the unread count, asked cheaply with If-Modified-Since), any other call, and the github.com addresses that show the same searches. Built on http-kit (timeouts, backoff on 5xx and network errors; a rate limit is thrown with when to come back, never waited out), with a typed GitHubError carrying GitHub's message, its documentation link, whether it was a rate limit, and the SSO address when an org wants the token authorized. GitHub Enterprise through baseUrl. Browser-safe: no node:* imports, no Buffer.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "github-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "GitHub",
+      "docs": "https://github.com/settings/tokens",
+      "fields": [
+        {
+          "name": "token",
+          "label": "Personal access token (classic, with repo and notifications, SSO-authorized for the org)",
+          "secret": true,
+          "env": "GITHUB_TOKEN",
+          "placeholder": "ghp_..."
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://api.github.com/user",
+        "headers": {
+          "Authorization": "Bearer {token}",
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28"
+        },
+        "expect": [
+          200
+        ],
+        "hints": [
+          {
+            "status": 200,
+            "message": "For a work org with SAML SSO, also authorize the token for it (Configure SSO beside the token on github.com/settings/tokens), or that org's issues and pull requests are left out of searches."
+          },
+          {
+            "status": 401,
+            "message": "GitHub didn't accept the token: it may have expired or been revoked. Make a new classic token at github.com/settings/tokens."
+          },
+          {
+            "status": 403,
+            "match": "rate limit",
+            "message": "GitHub's rate limit for this token is used up for now; test again in a few minutes."
+          },
+          {
+            "status": 403,
+            "message": "GitHub refused the token for this call. A classic token with the repo and notifications scopes covers everything the client does."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

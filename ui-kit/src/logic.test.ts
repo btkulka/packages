@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDaysIso, addTags, daysBetweenIso, formatAmount, hueFor, initials, isIso, mergePresence, parseAmount, reordered, sortRows, splitTags, stepValue, swipeOutcome } from "./logic.js";
+import { addDaysIso, addTags, daysBetweenIso, formatAmount, hueFor, initials, isIso, mergePresence, parseAmount, reordered, sortRows, splitTags, stepValue, swipeFar, swipeOutcome } from "./logic.js";
 
 test("parseAmount reads what people type", () => {
   assert.equal(parseAmount("2"), 2);
@@ -44,6 +44,23 @@ test("splitTags and addTags", () => {
   assert.deepEqual(addTags(tags, ["quick", "QUICK", " "]), ["pasta", "quick"]);
   assert.deepEqual(addTags([], ["a", "b", "c"], { max: 2 }), ["a", "b"]);
   assert.deepEqual(addTags([], ["Ben "], { transform: (t) => t.toLowerCase() }), ["ben"]);
+});
+
+test("swipeFar snags before the far step, then catches up", () => {
+  // 400 wide: the first step at 132, the snag from 202 to 262.
+  const near = swipeFar(150, 400);
+  assert.equal(near.step, 1);
+  assert.equal(near.shown, 150);
+  assert.equal(swipeFar(100, 400).step, 0);
+  const snagged = swipeFar(240, 400);
+  assert.equal(snagged.step, 1, "still the near step while snagged");
+  assert.ok(snagged.snagged && snagged.shown < 210, "the row barely moves");
+  const far = swipeFar(300, 400);
+  assert.equal(far.step, 2);
+  assert.ok(far.shown > swipeFar(270, 400).shown, "it goes on past the snag");
+  assert.ok(Math.abs(swipeFar(262, 400).shown - swipeFar(261.99, 400).shown) < 0.1, "no jump when it breaks through");
+  // A wide desktop row: the snag is a fixed distance past the first step, not most of the width.
+  assert.equal(swipeFar(380 + 75, 1150).snagged, true);
 });
 
 test("swipeOutcome commits past the threshold or on a flick", () => {

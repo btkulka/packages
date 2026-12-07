@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>github-client: GitHub's pull request counts and notifications for Ben's apps</title>
+  <!-- Designed on the Claude Design canvas "Atlassian Hub icons" (https://claude.ai/artifact/UUkLNvNfU35iHBMMWtTax6)
+       with the Benhäus design system:
+       the app-icon plate in the Professional vertical's cognac. -->
+  <defs>
+    <clipPath id="sq"><rect width="256" height="256" rx="57"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d1d22"/><stop offset="1" stop-color="#040405"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="128" cy="124" r="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d3987f" stop-opacity="0.30"/><stop offset="1" stop-color="#9d624b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pool" cx="128" cy="62" r="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe3d6" stop-opacity="0.22"/><stop offset="1" stop-color="#d3987f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="face" x1="64" y1="56" x2="192" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe3d6"/><stop offset="0.5" stop-color="#d3987f"/><stop offset="1" stop-color="#9d624b"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/><stop offset="0.3" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <g id="fork">
+      <circle cx="80" cy="76" r="18"/>
+      <circle cx="176" cy="76" r="18"/>
+      <circle cx="128" cy="180" r="18"/>
+      <path d="M80 92V102A26 26 0 0 0 106 128H150A26 26 0 0 0 176 102V92M128 128V164" fill="none" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <rect width="256" height="256" fill="url(#halo)"/>
+    <ellipse cx="128" cy="214" rx="56" ry="10" fill="#000000" opacity="0.6" filter="url(#blur)"/>
+    <!-- A fork: two branches joined into one trunk, where pull requests meet. It casts the same shadow the monogram icons do. -->
+    <g transform="translate(0 8)" fill="#000000" stroke="#000000" opacity="0.45"><use href="#fork"/></g>
+    <g fill="url(#face)" stroke="url(#face)"><use href="#fork"/></g>
+    <!-- Each commit's eye, cut from the face. -->
+    <g fill="#573223" fill-opacity="0.6"><circle cx="80" cy="76" r="7"/><circle cx="176" cy="76" r="7"/><circle cx="128" cy="180" r="7"/></g>
+    <rect width="256" height="256" fill="url(#pool)"/>
+    <rect x="0.5" y="0.5" width="255" height="255" rx="56.5" fill="none" stroke="url(#edge)" stroke-width="1"/>
+  </g>
+</svg>

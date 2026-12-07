@@ -11,6 +11,7 @@ export const ICON_TINTS: Record<string, [string, string, string]> = {
   delphi: ["#d9f6fa", "#5ad5e4", "#1a7f8c"],
   nhi: ["#f1e2ff", "#cf9dff", "#8545d6"],
   personal: ["#d6f6e7", "#62d9a0", "#1f8a5c"],
+  pro: ["#ffe3d6", "#d3987f", "#9d624b"],
   ai: ["#f1f9cf", "#cdea7a", "#7f9c26"],
   games: ["#dcdaff", "#8e8aff", "#5149d0"],
   utilities: ["#f7f7fa", "#c9c9d1", "#82828c"],

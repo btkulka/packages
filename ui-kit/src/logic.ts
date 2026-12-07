@@ -124,6 +124,32 @@ export function swipeOutcome(dx: number, velocity: number, width: number, o: Swi
   return null;
 }
 
+export interface SwipeFarOptions {
+  /** Share of the width where the first step counts (as SwipeRow's threshold). */
+  threshold?: number;
+  /** How far past the first step, in px, the snag before the far step starts (kept inside the row). */
+  farGap?: number;
+  /** Finger travel, in px, the snag holds the row through. */
+  snag?: number;
+  /** How much of that travel the row still follows while snagged. */
+  give?: number;
+}
+
+/**
+ * A two-step swipe: where the row sits for a finger `raw` px out (positive, toward the far step)
+ * and which step it's on (0 nothing, 1 the near action, 2 the far one). `farGap` px past the
+ * first step (in px, so a wide desktop row isn't a long drag) the row snags: it barely moves for `snag` px of finger travel, then catches up and goes on, on step 2.
+ */
+export function swipeFar(raw: number, width: number, o: SwipeFarOptions = {}): { shown: number; step: 0 | 1 | 2; snagged: boolean } {
+  const t0 = width * (o.threshold ?? 0.33);
+  const t1 = Math.min(t0 + (o.farGap ?? 70), width * 0.7);
+  const snag = o.snag ?? 60;
+  const give = o.give ?? 0.08;
+  if (raw < t1) return { shown: raw, step: raw >= t0 ? 1 : 0, snagged: false };
+  if (raw < t1 + snag) return { shown: t1 + (raw - t1) * give, step: 1, snagged: true };
+  return { shown: raw - snag * (1 - give), step: 2, snagged: false };
+}
+
 /**
  * The keys an animated list shows: every current key in its order, plus keys that just left,
  * kept where they were (after the key that preceded them) until their exit finishes (`gone`).
@@ -259,19 +285,37 @@ export type SortValue = string | number | boolean | null | undefined;
  * "", NaN) go last in either direction, and rows that tie keep the order they came in.
  */
 export function sortRows<R>(rows: readonly R[], value: (row: R) => SortValue, dir: SortDir = "asc"): R[] {
-  const empty = (v: SortValue) => v === null || v === undefined || v === "" || (typeof v === "number" && Number.isNaN(v));
-  const sign = dir === "asc" ? 1 : -1;
+  return sortRowsBy(rows, [{ value, dir }]);
+}
+
+/** Two values that both have something: numbers by size, text the way people read it, false before true. */
+export function compareValues(a: SortValue, b: SortValue): number {
+  if (typeof a === "string" || typeof b === "string") return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  return Number(a) - Number(b);
+}
+
+const blankSort = (v: SortValue) => v === null || v === undefined || v === "" || (typeof v === "number" && Number.isNaN(v));
+
+/**
+ * Rows in the order several sorts ask for, the first leading and the next breaking its ties. Each keeps
+ * `sortRows`' rules: blanks last in either direction, and rows that tie on everything keep their order.
+ */
+export function sortRowsBy<R>(rows: readonly R[], keys: readonly { value: (row: R) => SortValue; dir: SortDir }[]): R[] {
+  if (!keys.length) return [...rows];
   return rows
-    .map((row, i) => ({ row, i, v: value(row) }))
+    .map((row, i) => ({ row, i, v: keys.map((k) => k.value(row)) }))
     .sort((a, b) => {
-      const ae = empty(a.v);
-      const be = empty(b.v);
-      if (ae || be) return ae && be ? a.i - b.i : ae ? 1 : -1;
-      const c =
-        typeof a.v === "string" || typeof b.v === "string"
-          ? String(a.v).localeCompare(String(b.v), undefined, { numeric: true, sensitivity: "base" })
-          : Number(a.v) - Number(b.v);
-      return c * sign || a.i - b.i;
+      for (let k = 0; k < keys.length; k++) {
+        const av = a.v[k];
+        const bv = b.v[k];
+        const ae = blankSort(av);
+        const be = blankSort(bv);
+        if (ae && be) continue;
+        if (ae || be) return ae ? 1 : -1;
+        const c = compareValues(av, bv) * (keys[k].dir === "asc" ? 1 : -1);
+        if (c) return c;
+      }
+      return a.i - b.i;
     })
     .map((x) => x.row);
 }

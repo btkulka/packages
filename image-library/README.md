@@ -120,3 +120,7 @@ npm run build       # ESM (dist/esm) + CommonJS (dist/cjs)
 npm run typecheck
 npm test            # build, then node --test on node:sqlite (temp folders, fake PNG headers, a real clip when ffmpeg is installed)
 ```
+
+## Auto-tagging
+
+`autoTag(lib, { limit, since, ids, again, dryRun })` has Haiku (the claude CLI, through `@btkulka/llm-kit`) look at the newest items not yet tagged, 8 to a call, and add 3-8 tags in the library's own words plus a one-line caption (the note, when it's empty). A stack's tags go on all its members. What's done is kept in an `autotag` table and not sent again unless `again`. `autoTagPending(lib, since?)` counts what's waiting. Pass `ask` to stand in for Claude in tests.

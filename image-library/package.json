@@ -38,7 +38,8 @@
   },
   "dependencies": {
     "@btkulka/sqlite-store": "file:../sqlite-store",
-    "@btkulka/media-kit": "file:../media-kit"
+    "@btkulka/media-kit": "file:../media-kit",
+    "@btkulka/llm-kit": "file:../llm-kit"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

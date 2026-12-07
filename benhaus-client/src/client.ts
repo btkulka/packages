@@ -2,8 +2,13 @@ import { type BenhausDiscovery, defaultDiscoveryFile, readDiscovery } from "./di
 import { BenhausError, needsFrom } from "./errors.js";
 import type {
   BenhausHealth,
+  CalendarEvent,
   CalendarEventsInput,
   CalendarEventsResult,
+  CreateEventInput,
+  DeleteEventInput,
+  DeleteEventResult,
+  UpdateEventInput,
   CredentialEnvResult,
   CredentialSummary,
   CredentialsList,
@@ -70,6 +75,12 @@ export interface BenhausClient {
   };
   calendar: {
     events(o?: CalendarEventsInput, opts?: CallOptions): Promise<CalendarEventsResult>;
+    /** A new event (calendar_event action=create). Guests, if any, are invited. */
+    create(o: CreateEventInput, opts?: CallOptions): Promise<CalendarEvent>;
+    /** Changes only what's given (calendar_event action=update). */
+    update(o: UpdateEventInput, opts?: CallOptions): Promise<CalendarEvent>;
+    /** Deletes one occurrence (calendar_event action=delete). */
+    delete(o: DeleteEventInput, opts?: CallOptions): Promise<DeleteEventResult>;
   };
   /** A notification in Benhäus's center (and on the desktop, per Ben's rules). */
   notify(o: NotifyInput, opts?: CallOptions): Promise<unknown>;
@@ -300,6 +311,46 @@ export function createBenhausClient(options: BenhausClientOptions = {}): Benhaus
           }),
           opts,
         ),
+      create: (o, opts) =>
+        call<CalendarEvent>(
+          "calendar_event",
+          clean({
+            action: "create",
+            account: o.account,
+            calendar_id: o.calendarId,
+            title: o.title,
+            text: o.text,
+            start: iso(o.start),
+            end: iso(o.end),
+            all_day: o.allDay,
+            location: o.location,
+            description: o.description,
+            attendees: o.attendees,
+            meet: o.meet,
+          }),
+          opts,
+        ),
+      update: (o, opts) =>
+        call<CalendarEvent>(
+          "calendar_event",
+          clean({
+            action: "update",
+            account: o.account,
+            calendar_id: o.calendarId,
+            event_id: o.eventId,
+            title: o.title,
+            start: iso(o.start),
+            end: iso(o.end),
+            all_day: o.allDay,
+            location: o.location,
+            description: o.description,
+            attendees: o.attendees,
+            notify: o.notify,
+          }),
+          opts,
+        ),
+      delete: (o, opts) =>
+        call<DeleteEventResult>("calendar_event", clean({ action: "delete", account: o.account, calendar_id: o.calendarId, event_id: o.eventId, notify: o.notify }), opts),
     },
     notify: (o, opts) => call("post_notification", clean({ ...o }), opts),
     people: {

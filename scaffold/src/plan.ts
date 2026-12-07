@@ -92,6 +92,7 @@ export const DEFAULT_VERTICALS: VerticalInfo[] = [
   { id: "delphi", name: "Delphi", line: "Projections, ticketing, bookings" },
   { id: "nhi", name: "NHI", line: "Releases, visuals, the music library" },
   { id: "personal", name: "Personal", line: "Career, money, daily life" },
+  { id: "pro", name: "Professional", line: "Day-job tools: Atlassian today" },
   { id: "ai", name: "AI", line: "Image, video, training, LLMs" },
   { id: "games", name: "Games", line: "Narrative, tabletop, lore, bots" },
   { id: "utilities", name: "Utilities", line: "Small tools" },
@@ -153,6 +154,7 @@ export function verticalFromWords(text: string, verticals: VerticalInfo[]): stri
   const has = (id: string) => verticals.some((v) => v.id === id);
   const guess =
     (/\bnhi\b|\brelease|\btrack|\balbum|\bsoundcloud|\bspotify|\bableton|\bmusic\b|\bsong|\bvisuali[sz]er|\bcanvas\b/.test(t) && "nhi") ||
+    (/\batlassian\b|\bjira\b|\bconfluence\b|\bbitbucket\b|\bday job\b/.test(t) && "pro") ||
     (/\bdelphi\b|\bprojection|\bbooking|\bhold\b|\boffer\b/.test(t) && "delphi") ||
     (/\bforce majeure\b|\bfm\b|\bwildfire\b|\bshow(s)?\b|\bticket|\bvenue|\bevent\b/.test(t) && "fm") ||
     (/\bgame\b|\bgames\b|\bd&d\b|\bdnd\b|\btabletop\b|\blore\b|\bnarrative\b|\bbattlemap\b|\bnpc\b|\bworld\b/.test(t) && "games") ||

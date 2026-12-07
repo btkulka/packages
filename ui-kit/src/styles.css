@@ -518,6 +518,30 @@ body.ui-sheet-open {
 .ui-check.is-popping {
   animation: ui-pop 320ms var(--ui-ease);
 }
+/* Held (a Check with onHold): a ring fills around it until the hold fires. */
+.ui-check.is-holding {
+  border-color: transparent;
+  background: conic-gradient(var(--ui-good) calc(var(--ui-hold, 0) * 1turn), color-mix(in srgb, var(--ui-ink-3) 40%, transparent) 0);
+  animation: ui-hold var(--ui-hold-ms, 650ms) linear forwards;
+  -webkit-mask: radial-gradient(circle, transparent calc(50% - 4px), #000 calc(50% - 3px));
+  mask: radial-gradient(circle, transparent calc(50% - 4px), #000 calc(50% - 3px));
+}
+@property --ui-hold {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@keyframes ui-hold {
+  to {
+    --ui-hold: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-check.is-holding {
+    animation-duration: 1ms;
+    animation-delay: calc(var(--ui-hold-ms, 650ms) - 1ms);
+  }
+}
 @keyframes ui-pop {
   40% {
     transform: scale(1.18);
@@ -1826,6 +1850,10 @@ body.ui-keyboard-open .ui-tabbar {
 .ui-tab__label {
   white-space: nowrap;
 }
+/* phoneTabs: on a phone the sections past the first few wait under More; the rail shows them all. */
+.ui-tab--folded {
+  display: none;
+}
 /* Seven sections or more on a phone: icons, and the label only on the section you're in, which widens to hold it. */
 .ui-tabbar.is-crowded .ui-tab:not(.is-on) .ui-tab__label {
   position: absolute;
@@ -1853,6 +1881,14 @@ body.ui-keyboard-open .ui-tabbar {
   align-items: center;
   justify-content: center;
   animation: ui-chip-in 240ms var(--ui-ease);
+}
+.ui-tab__badge.is-dot {
+  top: 10px;
+  right: calc(50% - 17px);
+  min-width: 10px;
+  width: 10px;
+  height: 10px;
+  padding: 0;
 }
 @media (min-width: 900px) {
   .ui-tabbar {
@@ -1904,6 +1940,12 @@ body.ui-keyboard-open .ui-tabbar {
   .ui-tab__badge {
     position: static;
     margin-left: auto;
+  }
+  .ui-tab--folded {
+    display: flex;
+  }
+  .ui-tab--more {
+    display: none;
   }
   /* The rail has room for every label. */
   .ui-tabbar.is-crowded .ui-tab:not(.is-on) .ui-tab__label {
@@ -2043,6 +2085,76 @@ body.ui-sheet-open .ui-compact-head {
 .ui-swipe.is-start .ui-swipe__under--start,
 .ui-swipe.is-end .ui-swipe__under--end {
   opacity: 1;
+}
+.ui-swipe.is-end .ui-swipe__under--far,
+.ui-swipe.is-far .ui-swipe__under--end:not(.ui-swipe__under--far) {
+  opacity: 0;
+}
+.ui-swipe.is-far .ui-swipe__under--far {
+  opacity: 1;
+}
+.ui-swipe__icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+}
+/* The action's name, a tip that pops in beside its icon (toward the row) as soon as the swipe shows it. */
+.ui-swipe__tip {
+  position: absolute;
+  top: 50%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--ui-ink);
+  color: var(--ui-bg);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.3;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 70ms, transform 90ms var(--ui-ease);
+}
+.ui-swipe__under--end .ui-swipe__tip {
+  right: calc(100% + 8px);
+  transform: translate(4px, -50%);
+}
+.ui-swipe__under--start .ui-swipe__tip {
+  left: calc(100% + 8px);
+  transform: translate(-4px, -50%);
+}
+.ui-swipe.is-start .ui-swipe__under--start .ui-swipe__tip,
+.ui-swipe.is-end .ui-swipe__under--end .ui-swipe__tip {
+  opacity: 1;
+  transform: translateY(-50%);
+}
+/* Snagged before the far step: the near icon strains toward it. */
+.ui-swipe.is-snagged .ui-swipe__under--end:not(.ui-swipe__under--far) .ui-swipe__icon {
+  animation: ui-swipe-strain 260ms var(--ui-ease) infinite alternate;
+}
+@keyframes ui-swipe-strain {
+  to {
+    transform: translateX(-5px) scale(1.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-swipe.is-snagged .ui-swipe__under--end .ui-swipe__icon {
+    animation: none;
+  }
+}
+.ui-swipe__confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  margin-right: -20px;
+  padding: 0 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 .ui-swipe__under svg {
   transition: transform 200ms var(--ui-ease);
@@ -2207,6 +2319,7 @@ body.ui-sheet-open .ui-compact-head {
   }
 }
 .ui-banner {
+  box-sizing: border-box;
   width: 100%;
   min-height: 52px;
   padding: 10px 14px;
@@ -2663,4 +2776,658 @@ th.is-sorted .ui-table__arrow {
 }
 [data-drag-handle]:active {
   cursor: grabbing;
+}
+
+/* ------------------------------------------------- data table: widths, groups, ticks, grips */
+
+body.ui-dragging,
+body.ui-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+body.ui-resizing,
+body.ui-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+/* Laid out to fixed widths: a long value ends in an ellipsis instead of widening its column. */
+.ui-table.is-fixed {
+  table-layout: fixed;
+}
+.ui-table.is-fixed th,
+.ui-table.is-fixed td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-table .ui-table__filler {
+  padding: 0;
+}
+.ui-table__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-table__sort .ui-table__arrow,
+.ui-table__sort-n {
+  flex-shrink: 0;
+}
+.ui-table__sort-n {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-text);
+  font-size: 10px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* The edge that resizes: a wide target, a hairline that shows on hover. */
+.ui-table__resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.ui-table__resize::after {
+  content: "";
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  right: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--ui-line-2);
+  opacity: 0;
+  transition: opacity 160ms var(--ui-ease), background-color 160ms var(--ui-ease);
+}
+body.ui-resizing .ui-table__resize:hover::after,
+.ui-table__resize:active::after {
+  opacity: 1;
+  background: var(--ui-accent-hi);
+}
+.ui-table th.is-dragging,
+.ui-table tr.is-dragging > * {
+  opacity: 0.4;
+}
+.ui-table th.is-drop-before {
+  box-shadow: inset 3px 0 0 var(--ui-accent-hi);
+}
+.ui-table th.is-drop-after {
+  box-shadow: inset -3px 0 0 var(--ui-accent-hi);
+}
+.ui-table tr.is-drop-before > * {
+  box-shadow: inset 0 3px 0 var(--ui-accent-hi);
+}
+.ui-table tr.is-drop-after > * {
+  box-shadow: inset 0 -3px 0 var(--ui-accent-hi);
+}
+.ui-table tbody tr:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+/* The grip and the tick ride before the columns, and stay put with a sticky first column. */
+.ui-table .ui-table__lead {
+  position: sticky;
+  z-index: 1;
+  padding: 0;
+  text-align: center;
+}
+.ui-table thead th.ui-table__lead {
+  z-index: 3;
+  padding: 0;
+}
+.ui-table__check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--ui-accent);
+  cursor: pointer;
+}
+.ui-table__grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 34px;
+  color: var(--ui-ink-3);
+  opacity: 0.5;
+  transition: opacity 160ms var(--ui-ease), color 160ms var(--ui-ease);
+}
+.ui-table tr:focus-visible .ui-table__grip,
+.ui-table__grip:active {
+  opacity: 1;
+  color: var(--ui-ink);
+}
+.ui-table tr.is-selected > * {
+  background: color-mix(in srgb, var(--ui-accent) 11%, var(--ui-surface));
+}
+/* A group's header row: folds its rows away, says how many, and what they add up to under each column. */
+.ui-table__group > * {
+  background: var(--ui-surface-2);
+  border-bottom-color: var(--ui-line-2);
+  font-weight: 800;
+  cursor: pointer;
+}
+.ui-table tbody .ui-table__group-head {
+  font-weight: 800;
+}
+.ui-table__fold {
+  width: 24px;
+  height: 24px;
+  margin: -4px 4px -4px -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  cursor: pointer;
+  transform: rotate(90deg);
+  transition: transform 220ms var(--ui-ease);
+}
+.ui-table__group.is-collapsed .ui-table__fold {
+  transform: none;
+}
+.ui-table__fold svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ui-table__group-count {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-ink) 8%, transparent);
+  color: var(--ui-ink-2);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+/* The totals row stays at the bottom while the rows scroll. */
+.ui-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--ui-surface-2);
+  border-top: 1px solid var(--ui-line-2);
+  border-bottom: 0;
+  font-weight: 800;
+}
+.ui-table tfoot td.is-sticky,
+.ui-table tfoot td.ui-table__lead {
+  z-index: 3;
+}
+.ui-table__more {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px;
+  color: var(--ui-ink-3);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-table__fold,
+  .ui-table__grip,
+  .ui-table__resize::after {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------- data browser */
+
+.ui-browser {
+  --ui-browser-max-h: min(78vh, 960px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ui-browser__table {
+  max-height: var(--ui-browser-max-h);
+}
+.ui-browser__facets,
+.ui-browser__bar,
+.ui-browser__chips,
+.ui-browser__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ui-browser__search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 380px;
+}
+.ui-browser__count {
+  margin-left: auto;
+  color: var(--ui-ink-3);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ui-btn.is-on {
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-text);
+}
+.ui-browser__pop {
+  position: relative;
+  display: inline-flex;
+}
+.ui-browser__popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--ui-line-2);
+  background: var(--ui-surface-3);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-highlight), var(--ui-shadow-lift);
+  animation: ui-browser-in 150ms var(--ui-ease);
+}
+.ui-browser__popover.is-right {
+  left: auto;
+  right: 0;
+}
+@keyframes ui-browser-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.ui-browser__view-name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-browser__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  flex-shrink: 0;
+}
+.ui-browser__hint {
+  margin: 0;
+  color: var(--ui-ink-3);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ui-browser__spacer {
+  flex: 1 1 auto;
+}
+/* The filter builder: a row per filter, typed by what its column holds. */
+.ui-browser__filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: 16px;
+  background: var(--ui-surface);
+  animation: ui-browser-in 160ms var(--ui-ease);
+}
+.ui-browser__filters-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-label);
+  font-size: 14px;
+  font-weight: 700;
+}
+.ui-browser__rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ui-browser__rule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ui-browser__rule-col {
+  flex: 0 1 200px;
+}
+.ui-browser__rule-op {
+  flex: 0 1 160px;
+}
+.ui-browser__value {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-browser__value > .ui-input {
+  flex: 1 1 auto;
+}
+.ui-browser__pair {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-ink-3);
+  font-size: 14px;
+  font-weight: 700;
+}
+.ui-browser__pair > .ui-input {
+  flex: 1 1 120px;
+}
+.ui-browser__pair > .ui-browser__num {
+  flex: 0 1 96px;
+}
+.ui-browser__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ui-browser__rule.is-unfinished .ui-browser__rule-op {
+  opacity: 0.8;
+}
+.ui-browser__chips-lead {
+  color: var(--ui-ink-3);
+  font-size: 13px;
+  font-weight: 800;
+}
+.ui-browser__chip-text {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ui-browser__selbar {
+  align-self: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-accent-line);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-text);
+  font-size: 14px;
+}
+/* The Columns and Views panels. */
+.ui-browser__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ui-browser__panel-title {
+  margin: 4px 0 0;
+  color: var(--ui-ink-3);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ui-browser__panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+.ui-browser__panel-foot.is-stack {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.ui-browser__cols,
+.ui-browser__views {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ui-browser__cols li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 0 2px;
+  border-radius: 10px;
+}
+.ui-browser__cols li.is-dragging {
+  opacity: 0.4;
+}
+.ui-browser__cols li.is-drop-before {
+  box-shadow: inset 0 3px 0 var(--ui-accent-hi);
+}
+.ui-browser__cols li.is-drop-after {
+  box-shadow: inset 0 -3px 0 var(--ui-accent-hi);
+}
+.ui-browser__grip {
+  display: inline-flex;
+  padding: 6px 4px;
+  color: var(--ui-ink-3);
+}
+.ui-browser__grip svg {
+  fill: currentColor;
+}
+.ui-browser__col-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ui-browser__col-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-browser__nudge {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-ink-3);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ui-browser__nudge:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ui-browser__view {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ui-browser__view-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+.ui-browser__view-open.is-on {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-text);
+}
+.ui-browser__view-state {
+  color: var(--ui-ink-3);
+  font-size: 12px;
+  font-weight: 800;
+}
+.ui-browser__save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-browser__save .ui-input {
+  flex: 1 1 auto;
+}
+.ui-browser__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.ui-browser__empty p {
+  margin: 0;
+}
+.ui-browser__total.is-none {
+  color: var(--ui-ink-3);
+}
+.ui-browser__foot-count {
+  color: var(--ui-ink-2);
+}
+/* With a mouse the browser's controls sit closer, like a desktop table's; touch keeps 44px. */
+@media (hover: hover) and (pointer: fine) {
+  .ui-browser .ui-btn--sm {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .ui-browser .ui-input input,
+  .ui-browser .ui-select select {
+    min-height: 36px;
+    font-size: 14px;
+  }
+  .ui-browser .ui-chip--sm,
+  .ui-browser .ui-chip--removable {
+    min-height: 30px;
+    font-size: 13px;
+  }
+  .ui-browser .ui-chip__x {
+    width: 24px;
+    height: 24px;
+  }
+  .ui-browser .ui-icon-btn--sm {
+    width: 30px;
+    height: 30px;
+  }
+  .ui-browser__view-open:hover,
+  .ui-browser__nudge:hover:not(:disabled),
+  .ui-browser__cols li:hover {
+    background: color-mix(in srgb, var(--ui-ink) 7%, transparent);
+  }
+  .ui-table__group:hover > * {
+    background: var(--ui-surface-3);
+  }
+  .ui-table tr:hover .ui-table__grip,
+  .ui-table th:hover .ui-table__resize::after {
+    opacity: 1;
+  }
+  .ui-table th.is-movable .ui-table__sort {
+    cursor: pointer;
+  }
+}
+@media (pointer: coarse) {
+  .ui-table__check {
+    width: 20px;
+    height: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-browser__popover,
+  .ui-browser__filters {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------ star rating */
+
+.ui-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: middle;
+}
+.ui-stars.is-static {
+  gap: 1px;
+}
+.ui-stars__btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0 -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 10px;
+  transition: transform 140ms var(--ui-ease);
+}
+.ui-stars__btn:active {
+  transform: scale(0.88);
+}
+.ui-stars[role="slider"] {
+  border-radius: 10px;
+}
+.ui-stars[role="slider"]:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.ui-stars__svg {
+  display: block;
+}
+.ui-stars__empty {
+  fill: none;
+  stroke: var(--ui-label);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  opacity: 0.55;
+}
+.ui-stars__full {
+  fill: var(--ui-stars, var(--ui-warn));
+  stroke: var(--ui-stars, var(--ui-warn));
+  stroke-width: 1.6;
+  stroke-linejoin: round;
 }

@@ -1,0 +1,94 @@
+{
+  "name": "@btkulka/jira-client",
+  "version": "0.1.0",
+  "description": "Jira Cloud's REST API v3 for Ben's apps: a site, the Atlassian account email and an API token in, then who you are (myself), how many issues a JQL query matches (approximate-count), a page of issues (search/jql, paged by token), and any other call. Unscoped tokens go to the site; scoped tokens only work through the api.atlassian.com gateway, which the client finds by itself (the site's cloudId) and remembers. Links into Jira's issue search and an issue. Built on http-kit (timeouts, Retry-After on 429, backoff on 5xx and network errors), with a typed JiraError carrying Jira's errorMessages and field errors. Browser-safe: no node:* imports, no Buffer.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "jira-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "Jira",
+      "docs": "https://id.atlassian.com/manage-profile/security/api-tokens",
+      "fields": [
+        {
+          "name": "site",
+          "label": "Site (the host only, no https://)",
+          "secret": false,
+          "env": "JIRA_SITE",
+          "placeholder": "your-site.atlassian.net"
+        },
+        {
+          "name": "email",
+          "label": "Atlassian account email",
+          "secret": false,
+          "env": "JIRA_EMAIL",
+          "placeholder": "you@company.com"
+        },
+        {
+          "name": "token",
+          "label": "API token",
+          "secret": true,
+          "env": "JIRA_API_TOKEN"
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://{site}/rest/api/3/myself",
+        "basicAuth": [
+          "email",
+          "token"
+        ],
+        "expect": [
+          200
+        ],
+        "hints": [
+          {
+            "status": 401,
+            "message": "Jira didn't accept the email and API token on the site. If the token was made with scopes (\"Create API token with scopes\"), this test can't check it: a scoped token only works through api.atlassian.com, never the site address, and the Jira client switches there by itself, so try it from the app. Otherwise copy the token again from id.atlassian.com and use the email you sign in to Atlassian with."
+          },
+          {
+            "status": 404,
+            "message": "There's no Jira at that site: the site is the host alone, like your-site.atlassian.net, without https:// or a path."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

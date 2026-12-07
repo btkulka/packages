@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { cx } from "./hooks.js";
-import { swipeOutcome } from "./logic.js";
+import { swipeFar, swipeOutcome } from "./logic.js";
 import { useContextMenu, type MenuSpec } from "./menu.js";
 import { EASE, haptic, motion } from "./motion.js";
 
@@ -20,11 +20,18 @@ export interface SwipeAction {
   onAction: () => void;
 }
 
+/** The far step of a left swipe: past `end`, behind a snag. `confirm` holds the row open on a button saying it. */
+export interface SwipeFarAction extends SwipeAction {
+  confirm?: string;
+}
+
 export interface SwipeRowProps extends Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "children"> {
   /** Revealed by swiping right (it sits at the row's start): "done". */
   start?: SwipeAction;
   /** Revealed by swiping left (at the row's end): "gone". */
   end?: SwipeAction;
+  /** Revealed by swiping left further, past a snag the row hits after `end`: "throw out". */
+  endFar?: SwipeFarAction;
   /** A tap on the row (it's also Enter and Space when the row has focus). */
   onClick?: () => void;
   /** The row's context menu: long press, right-click, or the menu key. */
@@ -37,20 +44,35 @@ export interface SwipeRowProps extends Omit<HTMLAttributes<HTMLDivElement>, "onC
   "aria-label"?: string;
 }
 
+/** What a swipe shows under the row: the action's icon, with its name in a tip that pops in beside it (just the name when it has no icon). */
+function Reveal({ action }: { action: SwipeAction }) {
+  if (!action.icon) return <span>{action.label}</span>;
+  return (
+    <span className="ui-swipe__icon">
+      {action.icon}
+      <span className="ui-swipe__tip">{action.label}</span>
+    </span>
+  );
+}
+
 /**
  * A list row you can swipe: right for one action (sage, "used up"), left for another (berry,
  * "tossed"). It follows the finger, buzzes once it's far enough to count, flies off and lets the
  * list fold it away, or springs back. Vertical scrolling is left alone, and a long press opens
- * the row's menu instead.
+ * the row's menu instead. With `endFar`, a left swipe has two steps: past `end` the row snags
+ * (it barely moves for a moment), then breaks through to the far action.
  */
-export function SwipeRow({ start, end, onClick, menu, children, disabled, threshold = 0.33, className, ...rest }: SwipeRowProps) {
+export function SwipeRow({ start, end, endFar, onClick, menu, children, disabled, threshold = 0.33, className, ...rest }: SwipeRowProps) {
   const root = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; x0: number; y0: number; dx: number; locked: "x" | "y" | null; samples: { x: number; t: number }[]; armed: boolean } | null>(null);
+  const drag = useRef<{ id: number; x0: number; y0: number; dx: number; locked: "x" | "y" | null; samples: { x: number; t: number }[]; armed: boolean; far: boolean; snagged: boolean } | null>(null);
   const swallow = useRef(0);
   const reset = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [dir, setDir] = useState<"start" | "end" | null>(null);
   const [armed, setArmed] = useState(false);
+  const [far, setFar] = useState(false);
+  const [snagged, setSnagged] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const cm = useContextMenu(menu ?? (() => null), { disabled: !menu });
   useEffect(() => () => void (reset.current && clearTimeout(reset.current)), []);
   const can = !disabled && (start || end);
@@ -64,14 +86,42 @@ export function SwipeRow({ start, end, onClick, menu, children, disabled, thresh
     if (!to) {
       setDir(null);
       setArmed(false);
+      setFar(false);
+      setSnagged(false);
+      setConfirming(false);
     }
+  };
+
+  // Held open on the far step's confirm: a tap anywhere else, or a few seconds, puts it back.
+  useEffect(() => {
+    if (!confirming) return;
+    const away = (e: PointerEvent) => {
+      if (!root.current?.querySelector(".ui-swipe__confirm")?.contains(e.target as Node)) {
+        swallow.current = Date.now();
+        settle(0);
+      }
+    };
+    const t = setTimeout(() => settle(0), 5000);
+    document.addEventListener("pointerdown", away, true);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("pointerdown", away, true);
+    };
+  }, [confirming]);
+
+  const commit = (action: SwipeAction, to: number) => {
+    haptic(12);
+    settle(to);
+    action.onAction();
+    // If the row is still here a moment later (the action didn't remove it), bring it back.
+    reset.current = setTimeout(() => settle(0), 700);
   };
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
     cm.bind.onPointerDown(e);
-    if (!can || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!can || confirming || (e.pointerType === "mouse" && e.button !== 0)) return;
     if ((e.target as HTMLElement).closest("button, a, input, select, textarea, [data-no-swipe]")) return;
-    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, locked: null, samples: [{ x: e.clientX, t: e.timeStamp }], armed: false };
+    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, locked: null, samples: [{ x: e.clientX, t: e.timeStamp }], armed: false, far: false, snagged: false };
   };
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     cm.bind.onPointerMove(e);
@@ -90,18 +140,32 @@ export function SwipeRow({ start, end, onClick, menu, children, disabled, thresh
     }
     // No action that way: it gives a little and stops.
     const free = (dx > 0 && start) || (dx < 0 && end);
-    d.dx = free ? dx : dx / 6;
+    const w = root.current!.offsetWidth;
+    // Two steps that way: the row follows the snagged track instead of the finger.
+    const track = free && dx < 0 && endFar ? swipeFar(-dx, w, { threshold }) : null;
+    d.dx = track ? -track.shown : free ? dx : dx / 6;
     d.samples.push({ x: e.clientX, t: e.timeStamp });
     if (d.samples.length > 5) d.samples.shift();
     face.current!.style.transform = `translateX(${d.dx}px)`;
     const nowDir = d.dx > 0 ? "start" : d.dx < 0 ? "end" : null;
     setDir(nowDir);
-    const w = root.current!.offsetWidth;
-    const isArmed = !!free && Math.abs(d.dx) >= w * threshold;
+    const isArmed = !!free && (track ? track.step >= 1 : Math.abs(d.dx) >= w * threshold);
     if (isArmed !== d.armed) {
       d.armed = isArmed;
       setArmed(isArmed);
       if (isArmed) haptic(8);
+    }
+    const isSnagged = !!track?.snagged;
+    if (isSnagged !== d.snagged) {
+      d.snagged = isSnagged;
+      setSnagged(isSnagged);
+      if (isSnagged) haptic(6);
+    }
+    const isFar = track?.step === 2;
+    if (isFar !== d.far) {
+      d.far = isFar;
+      setFar(isFar);
+      if (isFar) haptic(14);
     }
   };
   const up = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -114,13 +178,15 @@ export function SwipeRow({ start, end, onClick, menu, children, disabled, thresh
     const v = s.length > 1 ? (s[s.length - 1].x - s[0].x) / Math.max(1, s[s.length - 1].t - s[0].t) : 0;
     const w = root.current!.offsetWidth;
     const out = e.type === "pointercancel" ? null : swipeOutcome(d.dx, v, w, { threshold });
+    if (out === "end" && d.far && endFar) {
+      if (!endFar.confirm) return commit(endFar, -w);
+      haptic(8);
+      setConfirming(true);
+      return settle(-Math.round(w * 0.5));
+    }
     const action = out === "start" ? start : out === "end" ? end : undefined;
     if (!action) return settle(0);
-    haptic(12);
-    settle(out === "start" ? w : -w);
-    action.onAction();
-    // If the row is still here a moment later (the action didn't remove it), bring it back.
-    reset.current = setTimeout(() => settle(0), 700);
+    commit(action, out === "start" ? w : -w);
   };
 
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -131,17 +197,35 @@ export function SwipeRow({ start, end, onClick, menu, children, disabled, thresh
   };
 
   return (
-    <div ref={root} className={cx("ui-swipe", dir && `is-${dir}`, armed && "is-armed")}>
+    <div ref={root} className={cx("ui-swipe", dir && `is-${dir}`, armed && "is-armed", (far || confirming) && "is-far", snagged && "is-snagged")}>
       {start && (
         <div className={cx("ui-swipe__under", "ui-swipe__under--start", `ui-tone-${start.tone ?? "good"}`)} aria-hidden="true">
-          {start.icon}
-          <span>{start.label}</span>
+          <Reveal action={start} />
         </div>
       )}
       {end && (
         <div className={cx("ui-swipe__under", "ui-swipe__under--end", `ui-tone-${end.tone ?? "danger"}`)} aria-hidden="true">
-          <span>{end.label}</span>
-          {end.icon}
+          <Reveal action={end} />
+        </div>
+      )}
+      {end && endFar && (
+        <div className={cx("ui-swipe__under", "ui-swipe__under--end", "ui-swipe__under--far", `ui-tone-${endFar.tone ?? "danger"}`)} aria-hidden={confirming ? undefined : "true"}>
+          {confirming ? (
+            <button
+              type="button"
+              className="ui-swipe__confirm"
+              autoFocus
+              onClick={() => {
+                setConfirming(false);
+                commit(endFar, -root.current!.offsetWidth);
+              }}
+            >
+              {endFar.icon}
+              <span>{endFar.confirm}</span>
+            </button>
+          ) : (
+            <Reveal action={endFar} />
+          )}
         </div>
       )}
       <div

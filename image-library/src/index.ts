@@ -7,3 +7,4 @@ export { parseSidecar, readSidecar } from "./sidecar.js";
 export { createWatchers } from "./watchers.js";
 export { createThumbs, thumbFile, THUMB_PX, type NativeImageApi, type NativeImageLike } from "./thumbs.js";
 export type * from "./types.js";
+export { autoTag, autoTagPending, AUTOTAG_MODEL, type AutoTagItem, type AutoTagOptions, type AutoTagResult } from "./autotag.js";

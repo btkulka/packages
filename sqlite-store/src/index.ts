@@ -24,3 +24,5 @@ export {
 } from "./schema.js";
 export { parseJson, parseJsonArray, parseJsonObject } from "./json.js";
 export { keyValueStore, type KeyValueOptions, type KeyValueStore } from "./kv.js";
+export { changeLog, ChangeConflictError, type ChangeBatch, type ChangeLog, type ChangeLogOptions } from "./changelog.js";
+export { backupDatabase, scheduleBackups, type BackupOptions, type ScheduleBackupsOptions } from "./backup.js";

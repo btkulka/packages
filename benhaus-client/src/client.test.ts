@@ -52,6 +52,24 @@ test("calendar events take Dates and calendar ids", async () => {
   assert.deepEqual(seen[0].body.params.arguments, { from: "2027-06-12T05:00:00.000Z", days: 1, account: "a@x.com", calendar_id: "dj@x.com" });
 });
 
+test("calendar create, update and delete go through calendar_event with its action", async () => {
+  const { f, seen } = fakeFetch((s) => ok(s.body.params.arguments.action === "delete" ? { deleted: "e1", account: "a@x.com", calendar: "Main" } : { id: "e1", title: "Push", start: "", end: "", allDay: false, calendarId: "primary" }));
+  const c = createBenhausClient({ discover: () => disc(), fetch: f });
+  const made = await c.calendar.create({ title: "Push", start: new Date("2027-06-12T23:00:00Z"), end: "2027-06-13T00:00:00Z", description: "Bench" });
+  assert.equal(made.id, "e1");
+  await c.calendar.update({ account: "a@x.com", eventId: "e1", start: new Date("2027-06-13T23:00:00Z"), notify: false });
+  const gone = await c.calendar.delete({ account: "a@x.com", eventId: "e1", calendarId: "cal" });
+  assert.equal(gone.deleted, "e1");
+  assert.deepEqual(
+    seen.map((s) => [s.body.params.name, s.body.params.arguments]),
+    [
+      ["calendar_event", { action: "create", title: "Push", start: "2027-06-12T23:00:00.000Z", end: "2027-06-13T00:00:00Z", description: "Bench" }],
+      ["calendar_event", { action: "update", account: "a@x.com", event_id: "e1", start: "2027-06-13T23:00:00.000Z", notify: false }],
+      ["calendar_event", { action: "delete", account: "a@x.com", calendar_id: "cal", event_id: "e1" }],
+    ],
+  );
+});
+
 test("a tool error throws kind tool and reads what Google needs", async () => {
   const { f } = fakeFetch(() => ok("Google signed x@y.com out of Benhäus. Sign in again in Settings › Accounts.", true));
   const c = createBenhausClient({ discover: () => disc(), fetch: f });
