@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readablePath } from "./blockfiles.js";
-import { ChatHost } from "./host.js";
+import { ChatHost, pathsIn } from "./host.js";
+import { nextCron } from "./cron.js";
 import { fromWrapper, rowMaker } from "./items.js";
 import type { AgentSdk, CanUseToolLike, QueryLike, SdkMessage, SdkUserMessage, SlashCommandLike } from "./sdk.js";
 import type { ClaudeEvent } from "../types.js";
@@ -64,11 +65,11 @@ function fakeSdk(o: { tools?: boolean; commands?: SlashCommandLike[] } = {}) {
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-function setup(o: { tools?: boolean; blocks?: boolean; commands?: SlashCommandLike[] } = {}) {
+function setup(o: { tools?: boolean; blocks?: boolean; commands?: SlashCommandLike[]; augment?: (text: string) => string | undefined } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "claude-kit-"));
   const { sdk, queries, tools } = fakeSdk(o);
   const events: ClaudeEvent[] = [];
-  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks });
+  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment });
   host.on((e) => events.push(e));
   return { host, queries, events, tools, done: () => (host.dispose(), rmSync(dir, { recursive: true, force: true })) };
 }
@@ -220,6 +221,22 @@ describe("ChatHost", () => {
     }
   });
 
+  it("puts the app's context for a message's words ahead of them, out of sight, with a new chat's page context in the same block", async () => {
+    const { host, queries, done } = setup({ augment: (t) => (t.includes("@Gallery") ? "Tagged: the app Gallery (id gallery)." : undefined) });
+    try {
+      host.newChat({ context: "Release: Night Drive", text: "ask @Gallery" });
+      await tick();
+      const said = queries.at(-1)!.got[0].message.content as string;
+      assert.equal(said, "<app-context>\nRelease: Night Drive\n\nTagged: the app Gallery (id gallery).\n</app-context>\n\nask @Gallery");
+      const row = host.chatState().items[0];
+      assert.equal(row.kind === "you" && row.text, "ask @Gallery");
+      await host.send("nothing tagged");
+      await tick();
+      assert.equal(queries.at(-1)!.got.at(-1)!.message.content, "nothing tagged");
+    } finally {
+      done();
+    }
+  });
   it("names a chat, and a blank name names it for its first message again", async () => {
     const { host, done } = setup();
     try {
@@ -351,6 +368,69 @@ describe("ChatHost blocks", () => {
       await tick();
       assert.equal(blockRow(host, "toolu_1")?.answer?.said, "Picked 2 of 2 (D:\\b.png)");
       assert.throws(() => host.reply("toolu_1", { value: 0 }), /No block toolu_1 is waiting/);
+    } finally {
+      done();
+    }
+  });
+
+  it("shows stats at once whatever wait says: they're only to look at", async () => {
+    const { host, queries, tools, done } = setup({ tools: true });
+    try {
+      await host.send("how am I doing");
+      await tick();
+      const { result } = await callBlock(queries[0], tools, "toolu_s", { kind: "stats", props: { tiles: [{ label: "Streak", value: 12, unit: "days" }] } });
+      assert.deepEqual(JSON.parse((await result).content[0].text), { shown: true });
+      assert.equal(host.chatState().blocks?.length, 0);
+      assert.equal(blockRow(host, "toolu_s")?.state, "shown");
+    } finally {
+      done();
+    }
+  });
+
+  it("lists the session's crons from its Stop hook as scheduled jobs, not running, and keeps the session for them", async () => {
+    const { host, queries, done } = setup();
+    try {
+      await host.send("check the deploy every morning");
+      await tick();
+      const q = queries[0];
+      const stop = ((q.options.hooks as { Stop: { hooks: ((i: unknown) => Promise<unknown>)[] }[] }).Stop.at(-1)!.hooks[0]);
+      await stop({ hook_event_name: "Stop", session_crons: [{ id: "c1", schedule: "0 9 * * *", recurring: true, prompt: "Check the deploy" }, { id: "w1", schedule: "not a cron", recurring: false, prompt: "" }] });
+      q.say({ type: "result", subtype: "success", result: "scheduled" });
+      await tick();
+      const jobs = host.chatState().jobs ?? [];
+      assert.deepEqual(jobs.map((j) => [j.id, j.kind, j.title, j.recurring ?? false]), [["c1", "scheduled", "Check the deploy", true], ["w1", "scheduled", "A wakeup", false]]);
+      const at = new Date(jobs[0].at!);
+      assert.equal(at.getHours(), 9);
+      assert.equal(at.getMinutes(), 0);
+      assert.ok(jobs[0].at! > Date.now() && jobs[0].at! - Date.now() <= 86400000);
+      assert.equal(jobs[1].at, undefined, "an expression that doesn't read has no time");
+      // A background task coming and going leaves them be.
+      q.say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "npm test" }] });
+      await tick();
+      assert.deepEqual(host.chatState().jobs?.map((j) => j.id), ["b1", "c1", "w1"]);
+      // The session stays for them while it's idle.
+      host.letIdleGo(true);
+      assert.equal(host.chatState().status, "ready");
+      await stop({ hook_event_name: "Stop", session_crons: [] });
+      await tick();
+      assert.deepEqual(host.chatState().jobs?.map((j) => j.id), ["b1"]);
+    } finally {
+      done();
+    }
+  });
+
+  it("says which folders a background job works in, from its prompt and its own tool calls", async () => {
+    const { host, queries, done } = setup();
+    try {
+      await host.send("go");
+      await tick();
+      const q = queries[0];
+      q.say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "a1", task_type: "local_agent", subagent_type: "Explore", description: "Scan the kit" }] });
+      q.say({ type: "system", subtype: "task_started", task_id: "a1", tool_use_id: "toolu_agent", description: "Scan the kit", prompt: "Look through D:\\source\\packages\\claude-kit\\src and https://example.com/x for the jobs bar." });
+      q.say({ type: "assistant", parent_tool_use_id: "toolu_agent", uuid: "sub-1", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "D:/source/benhaus/src/main/claude.ts" } }, { type: "tool_use", id: "t2", name: "Bash", input: { command: "ls /Users/ben/notes" } }] } });
+      await tick();
+      assert.deepEqual(host.chatState().jobs?.[0].paths, ["D:/source/packages/claude-kit/src", "D:/source/benhaus/src/main/claude.ts", "/Users/ben/notes"]);
+      assert.equal(host.chatState().items.some((i) => i.id === "t1"), false, "a subagent's calls aren't the chat's rows");
     } finally {
       done();
     }
@@ -717,5 +797,27 @@ describe("httpHandler", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("nextCron and pathsIn", () => {
+  it("finds the next minute a cron fires, in local time", () => {
+    const from = new Date(2026, 10, 29, 14, 30).getTime(); // Sun Nov 29 2026, 2:30 PM
+    const at = (e: string) => {
+      const t = nextCron(e, from);
+      return t === undefined ? undefined : new Date(t).toString().slice(0, 21);
+    };
+    assert.equal(at("*/15 * * * *"), "Sun Nov 29 2026 14:45");
+    assert.equal(at("0 9 * * 1-5"), "Mon Nov 30 2026 09:00");
+    assert.equal(at("37 16 29 11 *"), "Sun Nov 29 2026 16:37");
+    assert.equal(at("0 0 1 1 *"), "Fri Jan 01 2027 00:00");
+    assert.equal(at("0 12 * * 7"), "Sun Dec 06 2026 12:00", "7 is Sunday too, and 2:30 PM today has gone");
+    assert.equal(at("0 8 15 * 1"), "Mon Nov 30 2026 08:00", "both days restricted: either one");
+    assert.equal(at("61 * * * *"), undefined);
+    assert.equal(at("every morning"), undefined);
+  });
+
+  it("finds absolute paths in text and leaves addresses out", () => {
+    assert.deepEqual(pathsIn('cd "D:\\source\\nhi-dashboard" && cat C:/x/y.txt; see https://a.b/c and /Users/ben/z.md.'), ["D:/source/nhi-dashboard", "C:/x/y.txt", "/Users/ben/z.md"]);
   });
 });

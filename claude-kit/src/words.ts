@@ -1,4 +1,4 @@
-import type { ChatsState, ChatState, ClaudeMode } from "./types.js";
+import type { ChatJob, ChatsState, ChatState, ClaudeMode } from "./types.js";
 
 // What the screens call things: the modes, a chat's state in a word, a model's
 // name. No DOM here, so a host's notices and an app's own badge can use them too.
@@ -22,11 +22,35 @@ export function chatWord(chat?: ChatState): { label: string; cls: string } {
   if (chat.status === "error") return { label: "Stopped", cls: "alert" };
   const jobs = runningJobs(chat);
   if (jobs) return { label: jobs === 1 ? "Waiting on a job" : `Waiting on ${jobs} jobs`, cls: "starting" };
+  const next = nextScheduled(chat);
+  if (next?.at) return { label: `Next run ${whenWord(next.at)}`, cls: "live" };
   return { label: "Ready", cls: "live" };
 }
 
-/** How many background jobs a chat's session is running. */
-export const runningJobs = (chat: ChatState) => chat.jobs?.filter((j) => !j.ended).length ?? 0;
+/** A job that's one of the session's crons (a wakeup, a recurring task): scheduled, not running. */
+export const isScheduled = (j: ChatJob) => j.kind === "scheduled";
+
+/** How many background jobs a chat's session is running (its scheduled ones wait, so they don't count). */
+export const runningJobs = (chat: ChatState) => chat.jobs?.filter((j) => !j.ended && !isScheduled(j)).length ?? 0;
+
+/** The scheduled job that runs soonest. */
+export const nextScheduled = (chat: ChatState) =>
+  chat.jobs?.filter((j) => isScheduled(j) && j.at !== undefined).sort((a, b) => (a.at ?? 0) - (b.at ?? 0))[0];
+
+const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** When something runs, as a clock says it: "3:45 PM" today, "Tomorrow 9:00 AM", "Mon 9:00 AM" this week, else "Dec 4, 9:00 AM". */
+export function whenWord(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const clock = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
+  const day = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  const days = Math.round((day(d) - day(new Date(now))) / 86400000);
+  if (days <= 0) return clock;
+  if (days === 1) return `Tomorrow ${clock}`;
+  if (days < 7) return `${SHORT_DAYS[d.getDay()]} ${clock}`;
+  return `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}, ${clock}`;
+}
 
 /** All of them in a few words: a button's tooltip or a badge. `idle` is what it says when nothing's going on. */
 export function chatsWord(list?: ChatsState, idle = "Claude Code"): string {

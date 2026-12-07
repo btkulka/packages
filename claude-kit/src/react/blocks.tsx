@@ -1,5 +1,38 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { APPS_PROTOCOL, BLOCKS_EXT, CK_VARIABLES, M, isRpc, styleVariables, type ChoiceOption, type FormField, type HostContext, type JsonRpcId, type PickGroup, type PickImage, type Question, type RpcMessage } from "@btkulka/chat-blocks";
+import {
+  APPS_PROTOCOL,
+  BLOCKS_EXT,
+  CK_VARIABLES,
+  M,
+  addDays,
+  dayWords,
+  daysBetween,
+  isDay,
+  isOther,
+  isRpc,
+  signed,
+  styleVariables,
+  tidyNumber,
+  timeWords,
+  today,
+  weekdayOf,
+  withUnit,
+  type ChoiceOption,
+  type FormField,
+  type HostContext,
+  type JsonRpcId,
+  type PickGroup,
+  type PickImage,
+  type Question,
+  type RpcMessage,
+  type StatBars,
+  type StatHeatmap,
+  type StatTile,
+  type StatsProps,
+  type TallyProps,
+  type TallyRow,
+  type WhenProps,
+} from "@btkulka/chat-blocks";
 import type { AppPage, ChatBlock, ChatItem, RawAnswer } from "../types.js";
 import { asBytes } from "../bytes.js";
 import { useTransport, useUi } from "./context.js";
@@ -12,7 +45,8 @@ import { CarouselView, PicsContext } from "./images.js";
 // registry: pick, choice, confirm, form and questions are built in, an app
 // adds its own with registerBlock, and an app page (a ui:// kind) is drawn by
 // the app's own MCP server in a sandboxed iframe. A block put up to look at
-// (shown: await_feedback with wait: false) has nothing to answer; its page stays.
+// (shown: await_feedback with wait: false, and stats always) has nothing to
+// answer; its page stays. An option labelled Other carries its own text box.
 
 /** What a kind's component gets. */
 export interface BlockProps {
@@ -44,7 +78,7 @@ export const BlocksContext = createContext<{ chat: string; waiting: ReadonlySet<
 
 /* ----------------------------------------------------------------- frame */
 
-const SOURCE: Record<string, string> = { questions: "Question", pick: "Pick", choice: "Choose", confirm: "Confirm", form: "Form" };
+const SOURCE: Record<string, string> = { questions: "Question", pick: "Pick", choice: "Choose", confirm: "Confirm", form: "Form", tally: "Log", when: "When", stats: "Stats" };
 
 /**
  * The frame every block sits in: a title (and where it's from), a line or
@@ -171,12 +205,17 @@ function PickBlock({ block, live, answer }: BlockProps) {
   );
 }
 
-/** Options to choose from, round marks for one and square for several; with `onChoose`, each a button. */
-function Options({ options, chosen, multi, onChoose, label }: { options: ChoiceOption[]; chosen: readonly string[]; multi?: boolean; onChoose?: (label: string) => void; label?: string }) {
+/**
+ * Options to choose from, round marks for one and square for several; with `onChoose`, each a button. An Other
+ * option has a text box in it (`other`, `onOther`), and `onOtherSend` answers with its words (one answer).
+ */
+function Options({ options, chosen, multi, onChoose, label, other, onOther, onOtherSend }: { options: ChoiceOption[]; chosen: readonly string[]; multi?: boolean; onChoose?: (label: string) => void; label?: string; other?: string; onOther?: (text: string) => void; onOtherSend?: () => void }) {
   return (
     <div className={`cb-options${multi ? " is-multi" : ""}`} role={multi ? "group" : "radiogroup"} aria-label={label}>
       {options.map((o) => {
         const on = chosen.includes(o.label);
+        if (o.other || isOther(o.label))
+          return <OtherOption key={o.label} option={o} on={on} multi={multi} text={other ?? ""} onChoose={onChoose ? () => onChoose(o.label) : undefined} onText={onOther} onSend={onOtherSend} />;
         return (
           <button key={o.label} type="button" className={`cb-option${on ? " is-on" : ""}`} role={multi ? "checkbox" : "radio"} aria-checked={on} disabled={!onChoose} onClick={() => onChoose?.(o.label)}>
             <span className="cb-mark" aria-hidden="true" />
@@ -193,30 +232,52 @@ function Options({ options, chosen, multi, onChoose, label }: { options: ChoiceO
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
 
-/** Choice: one option answers as it's pressed; several are ticked and sent with Submit. */
+/**
+ * Choice: one option answers as it's pressed; several are ticked and sent with Submit. Other takes words in its own
+ * box: Enter or its Send answers a one-answer choice, and Submit waits for them when it's ticked.
+ */
 function ChoiceBlock({ block, live, answer }: BlockProps) {
   const p = block.props as { options: ChoiceOption[]; multi?: boolean };
+  const other = p.options.find((o) => o.other || isOther(o.label));
   const [mine, setMine] = useState<string[]>([]);
+  const [words, setWords] = useState("");
   const [sending, setSending] = useState(false);
-  const chosen = live ? mine : asList(block.answer?.value);
+  const given = asList(block.answer?.value);
+  const chosen = live ? mine : given.map((x) => (other && isOtherSaid(x) ? other.label : x));
+  const typed = live ? words : otherOf(given.find(isOtherSaid) ?? "");
   const send = (value: unknown) => {
     setSending(true);
     quietly(answer({ value }).finally(() => setSending(false)));
   };
-  const choose = (label: string) => (p.multi ? setMine((all) => (all.includes(label) ? all.filter((x) => x !== label) : [...all, label])) : send(label));
+  const choose = (label: string) => {
+    if (p.multi) return setMine((all) => (all.includes(label) ? all.filter((x) => x !== label) : [...all, label]));
+    if (label === other?.label) return setMine([label]);
+    send(label);
+  };
+  const needsWords = Boolean(other && mine.includes(other.label) && !words.trim());
+  const value = () => mine.map((l) => (l === other?.label ? { other: words } : l));
   return (
     <BlockFrame
       block={block}
       live={live}
       actions={
         live && p.multi ? (
-          <button type="button" className="cb-btn is-primary" disabled={!mine.length || sending} onClick={() => send(mine)}>
+          <button type="button" className="cb-btn is-primary" disabled={!mine.length || needsWords || sending} onClick={() => send(value())}>
             Submit
           </button>
         ) : undefined
       }
     >
-      <Options options={p.options} chosen={chosen} multi={p.multi} onChoose={live && !sending ? choose : undefined} label={block.title} />
+      <Options
+        options={p.options}
+        chosen={chosen}
+        multi={p.multi}
+        onChoose={live && !sending ? choose : undefined}
+        label={block.title}
+        other={typed}
+        onOther={live ? setWords : undefined}
+        onOtherSend={live && !p.multi && !sending ? () => void (words.trim() && send({ other: words })) : undefined}
+      />
     </BlockFrame>
   );
 }
@@ -256,13 +317,20 @@ function FormBlock({ block, live, answer }: BlockProps) {
   const p = block.props as { fields: FormField[]; submit?: string };
   const start = () => Object.fromEntries(p.fields.map((f) => [f.name, f.value ?? (f.type === "checkbox" ? false : "")])) as Record<string, FieldValue>;
   const [values, setValues] = useState<Record<string, FieldValue>>(start);
+  const [words, setWords] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
-  const shown = live ? values : { ...start(), ...((block.answer?.value as Record<string, FieldValue> | undefined) ?? {}) };
-  const missing = p.fields.some((f) => f.required && (f.type === "checkbox" ? values[f.name] !== true : String(values[f.name] ?? "").trim() === ""));
+  const answered = (block.answer?.value as Record<string, FieldValue> | undefined) ?? {};
+  // A select's Other: the option picked, and its words in a box under it ("Other: XL" once answered).
+  const otherIn = (f: FormField) => (f.type === "select" ? f.options?.find(isOther) : undefined);
+  const shown = live ? values : { ...start(), ...Object.fromEntries(Object.entries(answered).map(([k, v]) => [k, typeof v === "string" && isOtherSaid(v) ? (otherIn(p.fields.find((f) => f.name === k)!) ?? v) : v])) };
+  const wordsOf = (f: FormField) => (live ? (words[f.name] ?? "") : typeof answered[f.name] === "string" && isOtherSaid(answered[f.name] as string) ? otherOf(answered[f.name] as string) : "");
+  const onOther = (f: FormField) => Boolean(otherIn(f)) && shown[f.name] === otherIn(f);
+  const missing = p.fields.some((f) => (f.required && (f.type === "checkbox" ? values[f.name] !== true : String(values[f.name] ?? "").trim() === "")) || (otherIn(f) && values[f.name] === otherIn(f) && !(words[f.name] ?? "").trim()));
   const set = (name: string, v: FieldValue) => setValues((all) => ({ ...all, [name]: v }));
   const submit = () => {
     setSending(true);
-    quietly(answer({ value: values }).finally(() => setSending(false)));
+    const value = Object.fromEntries(p.fields.map((f) => [f.name, otherIn(f) && values[f.name] === otherIn(f) ? { other: words[f.name] ?? "" } : values[f.name]]));
+    quietly(answer({ value }).finally(() => setSending(false)));
   };
   const off = !live || sending;
   return (
@@ -296,14 +364,19 @@ function FormBlock({ block, live, answer }: BlockProps) {
               {f.type === "textarea" ? (
                 <textarea id={id} className="cb-input" value={String(shown[f.name] ?? "")} placeholder={f.placeholder} disabled={off} required={f.required} onChange={(e) => set(f.name, e.target.value)} />
               ) : f.type === "select" ? (
-                <select id={id} className="cb-input" value={String(shown[f.name] ?? "")} disabled={off} required={f.required} onChange={(e) => set(f.name, e.target.value)}>
-                  <option value="">Choose…</option>
-                  {f.options?.map((o) => (
-                    <option key={o} value={o}>
-                      {o}
-                    </option>
-                  ))}
-                </select>
+                <>
+                  <select id={id} className="cb-input" value={String(shown[f.name] ?? "")} disabled={off} required={f.required} onChange={(e) => set(f.name, e.target.value)}>
+                    <option value="">Choose…</option>
+                    {f.options?.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                  {onOther(f) && (
+                    <input className="cb-input cb-otherinput" value={wordsOf(f)} placeholder="Say what it is" aria-label={`${label}: other`} disabled={off} autoFocus={live} onChange={(e) => setWords((all) => ({ ...all, [f.name]: e.target.value }))} />
+                  )}
+                </>
               ) : (
                 <input id={id} className="cb-input" type={f.type === "number" ? "number" : "text"} value={String(shown[f.name] ?? "")} placeholder={f.placeholder} disabled={off} required={f.required} onChange={(e) => set(f.name, e.target.value)} />
               )}
@@ -319,22 +392,38 @@ function FormBlock({ block, live, answer }: BlockProps) {
 function QuestionsBlock({ block, live, answer }: BlockProps) {
   const qs = (block.props as { questions: Question[] }).questions;
   const [mine, setMine] = useState<Record<string, string[]>>({});
+  const [words, setWords] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const given = (block.answer?.value ?? {}) as Record<string, string>;
-  const chosen = (q: Question) => (live ? (mine[q.question] ?? []) : q.multiSelect ? (given[q.question] ?? "").split(", ").filter(Boolean) : given[q.question] ? [given[q.question]] : []);
+  const otherIn = (q: Question) => q.options.find((o) => o.other || isOther(o.label));
+  // Read back: what isn't one of the options was typed in Other.
+  const readBack = (q: Question) => {
+    const g = given[q.question] ?? "";
+    const parts = q.multiSelect ? g.split(", ").filter(Boolean) : g ? [g] : [];
+    const labels = q.options.map((o) => o.label);
+    const typed = parts.filter((x) => !labels.includes(x));
+    const other = otherIn(q);
+    return { chosen: [...parts.filter((x) => labels.includes(x)), ...(typed.length && other ? [other.label] : [])], typed: typed.join(", ") };
+  };
+  const chosen = (q: Question) => (live ? (mine[q.question] ?? []) : readBack(q).chosen);
+  const typedIn = (q: Question) => (live ? (words[q.question] ?? "") : readBack(q).typed);
   const instant = qs.length === 1 && !qs[0].multiSelect;
   const send = (value: Record<string, string[] | string>) => {
     setSending(true);
     quietly(answer({ value }).finally(() => setSending(false)));
   };
+  /** A question's answer: its labels, Other's words in Other's place. */
+  const answerOf = (q: Question) => (mine[q.question] ?? []).map((l) => (l === otherIn(q)?.label ? (words[q.question] ?? "").trim() : l)).filter(Boolean);
   const choose = (q: Question, label: string) => {
+    if (instant && label === otherIn(q)?.label) return setMine({ [q.question]: [label] });
     if (instant) return send({ [q.question]: label });
     setMine((all) => {
       const was = all[q.question] ?? [];
       return { ...all, [q.question]: q.multiSelect ? (was.includes(label) ? was.filter((x) => x !== label) : [...was, label]) : [label] };
     });
   };
-  const answered = qs.filter((q) => (mine[q.question] ?? []).length).length;
+  const answered = qs.filter((q) => answerOf(q).length).length;
+  const unsaid = qs.some((q) => (mine[q.question] ?? []).includes(otherIn(q)?.label ?? "\0") && !(words[q.question] ?? "").trim());
   return (
     <BlockFrame
       block={qs.length === 1 ? block : { ...block, title: block.title ?? "A few questions" }}
@@ -346,7 +435,7 @@ function QuestionsBlock({ block, live, answer }: BlockProps) {
               {answered} of {qs.length} answered
             </span>
             <span className="cb-grow" />
-            <button type="button" className="cb-btn is-primary" disabled={!answered || sending} onClick={() => send(mine)}>
+            <button type="button" className="cb-btn is-primary" disabled={!answered || unsaid || sending} onClick={() => send(Object.fromEntries(qs.map((q) => [q.question, q.multiSelect ? answerOf(q) : (answerOf(q)[0] ?? "")]).filter(([, a]) => a.length)))}>
               Submit
             </button>
           </>
@@ -361,15 +450,495 @@ function QuestionsBlock({ block, live, answer }: BlockProps) {
               <p className="cb-question">{q.question}</p>
             </>
           )}
-          <Options options={q.options} chosen={chosen(q)} multi={q.multiSelect} onChoose={live && !sending ? (l) => choose(q, l) : undefined} label={q.question} />
+          <Options
+            options={q.options}
+            chosen={chosen(q)}
+            multi={q.multiSelect}
+            onChoose={live && !sending ? (l) => choose(q, l) : undefined}
+            label={q.question}
+            other={typedIn(q)}
+            onOther={live ? (t) => setWords((all) => ({ ...all, [q.question]: t })) : undefined}
+            onOtherSend={live && instant && !sending ? () => void ((words[q.question] ?? "").trim() && send({ [q.question]: (words[q.question] ?? "").trim() })) : undefined}
+          />
         </div>
       ))}
-      {live && <p className="cb-hint">Or type your own answer below.</p>}
     </BlockFrame>
   );
 }
 
-for (const [kind, c] of Object.entries({ pick: PickBlock, choice: ChoiceBlock, confirm: ConfirmBlock, form: FormBlock, questions: QuestionsBlock })) registry.set(kind, c);
+/* ----------------------------------------------------------------- Other */
+
+/** "Other: make it teal": an Other option's answer. */
+const OTHER_SAID = /^other:\s*/i;
+const isOtherSaid = (s: string) => OTHER_SAID.test(s);
+const otherOf = (s: string) => s.replace(OTHER_SAID, "");
+
+/**
+ * The Other option: its mark and label with a text box in the same option, whose words are the answer. Typing in it
+ * chooses it; for a choice with one answer, Enter or its Send answers with the words.
+ */
+function OtherOption({ option, on, multi, text, onChoose, onText, onSend }: { option: ChoiceOption; on: boolean; multi?: boolean; text: string; onChoose?: () => void; onText?: (text: string) => void; onSend?: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const off = !onChoose;
+  return (
+    <div
+      className={`cb-option is-other${on ? " is-on" : ""}${off ? " is-off" : ""}`}
+      onClick={(e) => {
+        if (off) return;
+        if (!on) onChoose();
+        if (e.target !== input.current) input.current?.focus();
+      }}
+    >
+      <button type="button" className="cb-mark" role={multi ? "checkbox" : "radio"} aria-checked={on} aria-label={option.label} disabled={off} onClick={(e) => (e.stopPropagation(), onChoose?.())} />
+      <span className="cb-optext">
+        <span className="cb-oplabel">{option.label}</span>
+        <span className="cb-otherrow">
+          <input
+            ref={input}
+            className="cb-input cb-otherinput"
+            value={text}
+            placeholder={option.description && option.description !== option.label ? option.description : "Type your answer"}
+            disabled={off}
+            aria-label={`${option.label}: your answer`}
+            onChange={(e) => {
+              onText?.(e.target.value);
+              if (!on && e.target.value.trim()) onChoose?.();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && onSend && text.trim()) {
+                e.preventDefault();
+                onSend();
+              }
+            }}
+          />
+          {onSend && on && (
+            <button type="button" className="cb-btn is-primary cb-othersend" disabled={!text.trim()} onClick={(e) => (e.stopPropagation(), onSend())}>
+              Send
+            </button>
+          )}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- tally */
+
+const startOf = (r: TallyRow) => r.value ?? r.last ?? r.min ?? 0;
+/** A number as typed, or undefined when the box is empty. */
+const typedNumber = (s: string | undefined) => (s === undefined || s.trim() === "" ? undefined : Number(s));
+const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+/** A − and + around a number box; held, a button repeats, quicker after a moment. */
+function Stepper({ row, text, onText, disabled }: { row: TallyRow; text: string; onText: (text: string) => void; disabled?: boolean }) {
+  const cur = useRef(text);
+  cur.current = text;
+  const hold = useRef<{ t?: ReturnType<typeof setTimeout>; i?: ReturnType<typeof setInterval> }>({});
+  const step = row.step ?? 1;
+  const bump = (d: number) => {
+    const n = typedNumber(cur.current);
+    let next = tidyNumber((n !== undefined && Number.isFinite(n) ? n : startOf(row)) + d * step);
+    if (row.min !== undefined) next = Math.max(row.min, next);
+    if (row.max !== undefined) next = Math.min(row.max, next);
+    cur.current = String(next);
+    onText(cur.current);
+  };
+  const stop = () => {
+    clearTimeout(hold.current.t);
+    clearInterval(hold.current.i);
+    hold.current = {};
+  };
+  useEffect(() => stop, []);
+  const press = (d: number) => (e: React.PointerEvent) => {
+    if (disabled || e.button !== 0) return;
+    e.preventDefault();
+    bump(d);
+    stop();
+    hold.current.t = setTimeout(() => (hold.current.i = setInterval(() => bump(d), 70)), 380);
+  };
+  const n = typedNumber(text);
+  const atMin = row.min !== undefined && n !== undefined && n <= row.min;
+  const atMax = row.max !== undefined && n !== undefined && n >= row.max;
+  const label = row.label ?? row.name;
+  return (
+    <span className="cb-step">
+      <button type="button" className="cb-step__btn" aria-label={`Less ${label}`} disabled={disabled || atMin} onPointerDown={press(-1)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), bump(-1))}>
+        −
+      </button>
+      <input
+        className="cb-step__input"
+        inputMode="decimal"
+        value={text}
+        disabled={disabled}
+        aria-label={label}
+        onChange={(e) => onText(e.target.value.replace(/[^\d.,-]/g, "").replace(",", "."))}
+        onKeyDown={(e) => (e.key === "ArrowUp" ? (e.preventDefault(), bump(1)) : e.key === "ArrowDown" ? (e.preventDefault(), bump(-1)) : undefined)}
+      />
+      <button type="button" className="cb-step__btn" aria-label={`More ${label}`} disabled={disabled || atMax} onPointerDown={press(1)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), bump(1))}>
+        +
+      </button>
+    </span>
+  );
+}
+
+/** One tally row: its label (and last time), the stepper, its unit or goal, and the change from last time. */
+function TallyLine({ row, text, onText, disabled, compact }: { row: TallyRow; text: string; onText: (t: string) => void; disabled?: boolean; compact?: boolean }) {
+  const n = typedNumber(text);
+  const change = n !== undefined && Number.isFinite(n) && row.last !== undefined ? tidyNumber(n - row.last) : undefined;
+  const bad = n !== undefined && (!Number.isFinite(n) || (row.min !== undefined && n < row.min) || (row.max !== undefined && n > row.max));
+  return (
+    <div className={`cb-tally__row${compact ? " is-compact" : ""}${bad ? " is-bad" : ""}`}>
+      <span className="cb-tally__label">
+        <span className="cb-tally__name">{row.label ?? row.name}</span>
+        {row.last !== undefined && <span className="cb-tally__last">last {withUnit(fmt(row.last), row.target === undefined ? row.unit : undefined)}</span>}
+      </span>
+      <span className="cb-tally__ctl">
+        <Stepper row={row} text={text} onText={onText} disabled={disabled} />
+        {(row.unit || row.target !== undefined) && <span className="cb-tally__unit">{row.target !== undefined ? `of ${withUnit(fmt(row.target), row.unit)}` : row.unit}</span>}
+        {change !== undefined && change !== 0 && <span className={`cb-tally__delta ${change > 0 ? "is-up" : "is-down"}`}>{signed(change)}</span>}
+      </span>
+      {row.target !== undefined && n !== undefined && Number.isFinite(n) && (
+        <span className="cb-tally__bar" aria-hidden="true">
+          <span style={{ width: `${Math.max(0, Math.min(100, (n / (row.target || 1)) * 100))}%` }} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Tally: numbers to log, a stepper each (press-and-hold, typed edits, ↑ and ↓), with its unit or goal, the last
+ * value and the change from it. Rows with the same group sit on one line under it ("Set 1": reps and weight).
+ * Sent together; once answered, what was logged.
+ */
+function TallyBlock({ block, live, answer }: BlockProps) {
+  const p = block.props as unknown as TallyProps;
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(p.rows.map((r) => [r.name, String(startOf(r))])));
+  const [sending, setSending] = useState(false);
+  const given = (block.answer?.value ?? {}) as Record<string, number>;
+  const text = (r: TallyRow) => (live ? (vals[r.name] ?? "") : given[r.name] !== undefined ? String(given[r.name]) : "");
+  const groups = useMemo(() => {
+    const out: { label?: string; rows: TallyRow[] }[] = [];
+    for (const r of p.rows) {
+      const g = r.group ? out.find((x) => x.label === r.group) : undefined;
+      if (g) g.rows.push(r);
+      else out.push({ label: r.group, rows: [r] });
+    }
+    return out;
+  }, [block.props]);
+  const bad = p.rows.some((r) => {
+    const n = typedNumber(vals[r.name]);
+    return n !== undefined && (!Number.isFinite(n) || (r.min !== undefined && n < r.min) || (r.max !== undefined && n > r.max));
+  });
+  const value = () => Object.fromEntries(p.rows.map((r) => [r.name, typedNumber(vals[r.name])]).filter(([, n]) => n !== undefined));
+  const empty = !Object.keys(value()).length;
+  const submit = () => {
+    setSending(true);
+    quietly(answer({ value: value() }).finally(() => setSending(false)));
+  };
+  const off = !live || sending;
+  return (
+    <BlockFrame
+      block={block}
+      live={live}
+      actions={
+        live ? (
+          <button type="button" className="cb-btn is-primary" disabled={bad || empty || sending} onClick={submit}>
+            {p.submit ?? "Log it"}
+          </button>
+        ) : undefined
+      }
+    >
+      <div className="cb-tally">
+        {groups.map((g, gi) =>
+          g.label ? (
+            <div key={gi} className="cb-tally__group">
+              <span className="cb-qhead">{g.label}</span>
+              <div className="cb-tally__line">
+                {g.rows.map((r) => (
+                  <TallyLine key={r.name} row={r} text={text(r)} onText={(t) => setVals((all) => ({ ...all, [r.name]: t }))} disabled={off} compact />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <TallyLine key={g.rows[0].name} row={g.rows[0]} text={text(g.rows[0])} onText={(t) => setVals((all) => ({ ...all, [g.rows[0].name]: t }))} disabled={off} />
+          ),
+        )}
+      </div>
+    </BlockFrame>
+  );
+}
+
+/* ------------------------------------------------------------------ when */
+
+const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+type WhenValue = string | { date: string; time: string };
+const dateOfValue = (x: unknown) => (typeof x === "string" ? x : x && typeof x === "object" && typeof (x as { date?: unknown }).date === "string" ? (x as { date: string }).date : undefined);
+
+/**
+ * When: days on a calendar (weeks in rows), the ones that can't be picked dimmed, marked days with their tone and
+ * what's on them, today ringed; then a time when `times` are given. Picked and sent with its button (several with
+ * multi, one time for all of them); once answered, what was picked.
+ */
+function WhenBlock({ block, live, answer }: BlockProps) {
+  const p = block.props as unknown as WhenProps;
+  const now = today();
+  const thisYear = Number(now.slice(0, 4));
+  const suggested = (Array.isArray(p.value) ? p.value : p.value ? [p.value] : []).filter((d) => isDay(d));
+  const given = block.answer?.value;
+  const givenList = (Array.isArray(given) ? given : given === undefined ? [] : [given]) as unknown[];
+  const givenDays = givenList.map(dateOfValue).filter((d): d is string => Boolean(d));
+  const givenTime = givenList.map((x) => (x && typeof x === "object" ? (x as { time?: string }).time : undefined)).find(Boolean);
+  const marks = useMemo(() => new Map((p.marks ?? []).map((m) => [m.date, m])), [block.props]);
+  const anchor = [now, ...suggested, ...givenDays].sort()[0];
+  const from = p.from ?? (p.to && daysBetween(anchor, p.to) < 0 ? addDays(p.to, -27) : anchor);
+  const to = p.to ?? addDays(from, 27);
+  const ws = p.weekStart ?? 0;
+  const allowed = (d: string) => daysBetween(from, d) >= 0 && daysBetween(d, to) >= 0 && (!p.days || p.days.includes(weekdayOf(d))) && !marks.get(d)?.off;
+  const [mine, setMine] = useState<string[]>(() => suggested.filter(allowed).slice(0, p.multi ? undefined : 1));
+  const [time, setTime] = useState<string | undefined>();
+  const [sending, setSending] = useState(false);
+  const picked = live ? mine : givenDays;
+  const pickedTime = live ? time : givenTime;
+  const start = addDays(from, -((weekdayOf(from) - ws + 7) % 7));
+  const end = addDays(to, (ws + 6 - weekdayOf(to) + 7) % 7);
+  const weeks: string[][] = [];
+  for (let d = start; daysBetween(d, end) >= 0; d = addDays(d, 1)) {
+    if (!weeks.length || weeks[weeks.length - 1].length === 7) weeks.push([]);
+    weeks[weeks.length - 1].push(d);
+  }
+  const choose = (d: string) => setMine((all) => (p.multi ? (all.includes(d) ? all.filter((x) => x !== d) : [...all, d].sort()) : all[0] === d ? [] : [d]));
+  const ready = mine.length > 0 && (!p.times || Boolean(time));
+  const submit = () => {
+    const one = (d: string): WhenValue => (p.times && time ? { date: d, time } : d);
+    setSending(true);
+    quietly(answer({ value: p.multi ? mine.map(one) : one(mine[0]) }).finally(() => setSending(false)));
+  };
+  const off = !live || sending;
+  const inRange = (p.marks ?? []).filter((m) => daysBetween(from, m.date) >= 0 && daysBetween(m.date, to) >= 0 && m.label);
+  const range = `${dayWords(from, thisYear)} – ${dayWords(to, thisYear)}`;
+  const button = p.submit ?? (!mine.length ? (p.multi ? "Pick days" : "Pick a day") : p.multi ? `Pick ${mine.length === 1 ? "1 day" : `${mine.length} days`}` : `Pick ${dayWords(mine[0], thisYear)}${time ? ` at ${timeWords(time)}` : ""}`);
+  return (
+    <BlockFrame
+      block={block}
+      live={live}
+      actions={
+        live ? (
+          <>
+            {p.times && !time && mine.length > 0 && <span className="cb-hint">Pick a time</span>}
+            <span className="cb-grow" />
+            <button type="button" className="cb-btn is-primary" disabled={!ready || sending} onClick={submit}>
+              {button}
+            </button>
+          </>
+        ) : undefined
+      }
+    >
+      <div className="cb-cal" role="grid" aria-label={block.title ?? range}>
+        <div className="cb-cal__week is-head" role="row">
+          {Array.from({ length: 7 }, (_, i) => (i + ws) % 7).map((wd) => (
+            <span key={wd} className="cb-cal__wd" role="columnheader" aria-label={WEEKDAY_NAMES[wd]} title={WEEKDAY_NAMES[wd]}>
+              {WEEKDAY_LETTERS[wd]}
+            </span>
+          ))}
+        </div>
+        {weeks.map((w) => (
+          <div key={w[0]} className="cb-cal__week" role="row">
+            {w.map((d) => {
+              const inside = daysBetween(from, d) >= 0 && daysBetween(d, to) >= 0;
+              if (!inside) return <span key={d} className="cb-day is-out" role="gridcell" aria-hidden="true" />;
+              const m = marks.get(d);
+              const on = picked.includes(d);
+              const can = allowed(d);
+              const dayNum = Number(d.slice(8));
+              const showMonth = dayNum === 1 || d === from;
+              const label = `${dayWords(d, thisYear)}${m?.label ? `, ${m.label}` : ""}${d === now ? ", today" : ""}${can ? "" : ", can't be picked"}`;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  role="gridcell"
+                  className={`cb-day${on ? " is-on" : ""}${can ? "" : " is-off"}${m?.off ? " is-blocked" : ""}${d === now ? " is-today" : ""}${m?.tone ? ` is-${m.tone}` : m ? " is-marked" : ""}`}
+                  aria-selected={on}
+                  aria-label={label}
+                  title={label}
+                  disabled={off || !can}
+                  onClick={() => choose(d)}
+                >
+                  {showMonth && <span className="cb-day__mon">{MONTH_SHORT[Number(d.slice(5, 7)) - 1]}</span>}
+                  <span className="cb-day__n">{dayNum}</span>
+                  {m && <span className="cb-day__dot" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {inRange.length > 0 && (
+        <div className="cb-cal__marks">
+          {inRange.slice(0, 8).map((m) => (
+            <span key={m.date + m.label} className={`cb-cal__mark is-${m.tone ?? "marked"}${m.off ? " is-off" : ""}`}>
+              <span className="cb-day__dot" aria-hidden="true" />
+              {dayWords(m.date, thisYear).replace(/^\w+ /, "")} · {m.label}
+            </span>
+          ))}
+          {inRange.length > 8 && <span className="cb-hint">+{inRange.length - 8} more</span>}
+        </div>
+      )}
+      {p.times && (live ? mine.length > 0 : Boolean(pickedTime)) && (
+        <div className="cb-times" role="radiogroup" aria-label="Time">
+          {p.times.map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={pickedTime === t} className={`cb-time${pickedTime === t ? " is-on" : ""}`} disabled={off} onClick={() => setTime(time === t ? undefined : t)}>
+              {timeWords(t)}
+            </button>
+          ))}
+        </div>
+      )}
+    </BlockFrame>
+  );
+}
+
+/* ----------------------------------------------------------------- stats */
+
+/** Recent values as a line, the last one dotted. */
+function Sparkline({ values }: { values: number[] }) {
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const y = (v: number) => (hi === lo ? 14 : 26 - ((v - lo) / (hi - lo)) * 24);
+  const x = (i: number) => (i / (values.length - 1)) * 100;
+  const pts = values.map((v, i) => `${x(i).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
+  return (
+    <svg className="cb-spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(values.length - 1)} cy={y(values[values.length - 1])} r="2.2" fill="currentColor" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function StatTileView({ t }: { t: StatTile }) {
+  const good = t.delta === undefined || t.delta === 0 ? undefined : (t.delta > 0) === ((t.good ?? "up") === "up");
+  const value = typeof t.value === "number" ? fmt(t.value) : t.value;
+  return (
+    <div className="cb-tile" aria-label={`${t.label}: ${withUnit(value, t.unit)}${t.delta !== undefined ? `, ${signed(t.delta)}` : ""}`}>
+      <span className="cb-tile__label">{t.label}</span>
+      <span className="cb-tile__value">
+        {value}
+        {t.unit && <span className="cb-tile__unit">{t.unit}</span>}
+      </span>
+      {(t.delta !== undefined || t.sub) && (
+        <span className="cb-tile__foot">
+          {t.delta !== undefined && <span className={`cb-tile__delta${good === undefined ? "" : good ? " is-good" : " is-bad"}`}>{t.delta > 0 ? "▲ " : t.delta < 0 ? "▼ " : ""}{signed(t.delta).replace(/^[+-]/, "")}</span>}
+          {t.sub && <span className="cb-tile__sub">{t.sub}</span>}
+        </span>
+      )}
+      {t.spark && <Sparkline values={t.spark} />}
+    </div>
+  );
+}
+
+function BarsView({ bars }: { bars: StatBars }) {
+  const hi = Math.max(...bars.items.map((b) => b.value), bars.target ?? 0, 0) || 1;
+  const every = bars.items.length > 14 ? Math.ceil(bars.items.length / 7) : 1;
+  return (
+    <div className="cb-bars">
+      {(bars.title || bars.unit) && (
+        <div className="cb-grouphead">
+          <span className="cb-qhead">{bars.title}</span>
+          <span className="cb-hint">{withUnit(fmt(hi), bars.unit)}</span>
+        </div>
+      )}
+      <div className="cb-bars__plot" style={{ ["--cb-n" as string]: bars.items.length }}>
+        {bars.target !== undefined && <span className="cb-bars__target" style={{ bottom: `${(bars.target / hi) * 100}%` }} title={`Goal: ${withUnit(fmt(bars.target), bars.unit)}`} />}
+        {bars.items.map((b, i) => (
+          <span key={i} className={`cb-bar${bars.target !== undefined && b.value >= bars.target ? " is-met" : ""}`} title={`${b.label}: ${withUnit(fmt(b.value), bars.unit)}`}>
+            <span className="cb-bar__fill" style={{ height: `${Math.max(0, (b.value / hi) * 100)}%` }} />
+          </span>
+        ))}
+      </div>
+      <div className="cb-bars__labels" style={{ ["--cb-n" as string]: bars.items.length }}>
+        {bars.items.map((b, i) => (
+          <span key={i} className="cb-bars__label">
+            {i % every === 0 ? b.label : ""}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A calendar heatmap: a column per week, a row per weekday (Sunday first), lit by each day's value. */
+function HeatmapView({ h }: { h: StatHeatmap }) {
+  const from = h.from!;
+  const to = h.to!;
+  const thisYear = Number(today().slice(0, 4));
+  const hi = h.max ?? (Math.max(0, ...Object.values(h.days)) || 1);
+  const start = addDays(from, -weekdayOf(from));
+  const cells: string[] = [];
+  for (let d = start; daysBetween(d, to) >= 0; d = addDays(d, 1)) cells.push(d);
+  const weeks = Math.ceil(cells.length / 7);
+  const level = (v: number | undefined) => (!v || v <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((v / hi) * 4))));
+  const total = daysBetween(from, to) + 1;
+  const lit = Object.entries(h.days).filter(([d, v]) => v > 0 && daysBetween(from, d) >= 0 && daysBetween(d, to) >= 0).length;
+  const months = Array.from({ length: weeks }, (_, w) => {
+    const days = cells.slice(w * 7, w * 7 + 7).filter((d) => daysBetween(from, d) >= 0 && daysBetween(d, to) >= 0);
+    const first = days.find((d) => d.endsWith("-01")) ?? (w === 0 ? days[0] : undefined);
+    return first ? MONTH_SHORT[Number(first.slice(5, 7)) - 1] : "";
+  });
+  return (
+    <div className="cb-heat">
+      <div className="cb-grouphead">
+        <span className="cb-qhead">{h.title ?? `${dayWords(from, thisYear)} – ${dayWords(to, thisYear)}`}</span>
+        <span className="cb-hint">
+          {lit} of {total} days
+        </span>
+      </div>
+      <div className="cb-heat__scroll">
+        <div className="cb-heat__months" style={{ ["--cb-weeks" as string]: weeks }} aria-hidden="true">
+          {months.map((m, i) => (
+            <span key={i}>{m}</span>
+          ))}
+        </div>
+        <div className="cb-heat__grid" style={{ ["--cb-weeks" as string]: weeks }} role="img" aria-label={`${lit} of ${total} days${h.title ? ` of ${h.title}` : ""}`}>
+          {cells.map((d) => {
+            const inside = daysBetween(from, d) >= 0 && daysBetween(d, to) >= 0;
+            const v = h.days[d];
+            return <span key={d} className={`cb-heat__day${inside ? ` is-l${level(v)}` : " is-out"}`} title={inside ? `${dayWords(d, thisYear)}: ${v === undefined ? "nothing" : withUnit(fmt(v), h.unit)}` : undefined} />;
+          })}
+        </div>
+      </div>
+      <div className="cb-heat__legend" aria-hidden="true">
+        <span>Less</span>
+        {[0, 1, 2, 3, 4].map((l) => (
+          <span key={l} className={`cb-heat__day is-l${l}`} />
+        ))}
+        <span>More</span>
+      </div>
+    </div>
+  );
+}
+
+/** Stats: figures to look at (tiles with their change and a sparkline, a bar series, a calendar heatmap). Never asked: it's shown. */
+function StatsBlock({ block }: BlockProps) {
+  const p = block.props as unknown as StatsProps;
+  return (
+    <BlockFrame block={block}>
+      {p.tiles && (
+        <div className="cb-tiles" style={{ ["--cb-n" as string]: Math.min(p.tiles.length, 4) }}>
+          {p.tiles.map((t, i) => (
+            <StatTileView key={i} t={t} />
+          ))}
+        </div>
+      )}
+      {p.bars && <BarsView bars={p.bars} />}
+      {p.heatmap && <HeatmapView h={p.heatmap} />}
+      {p.note && <p className="cb-hint">{p.note}</p>}
+    </BlockFrame>
+  );
+}
+
+for (const [kind, c] of Object.entries({ pick: PickBlock, choice: ChoiceBlock, confirm: ConfirmBlock, form: FormBlock, questions: QuestionsBlock, tally: TallyBlock, when: WhenBlock, stats: StatsBlock })) registry.set(kind, c);
 
 /* ------------------------------------------------------------- app pages */
 

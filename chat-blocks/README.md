@@ -29,7 +29,12 @@ ESM and CommonJS. No dependencies.
 | `confirm` | `yes?`, `no?`, `danger?` | `true` or `false` |
 | `form` | `fields: [{ name, label?, type?: text, textarea, number, select or checkbox, options? (select), required?, placeholder?, value? }]`, `submit?` | the values by name (numbers as numbers, checkboxes as booleans) |
 | `questions` | `questions: [{ question, header?, options, multiSelect? }]` (AskUserQuestion's input) | the answers by question (a multi answer comma-joined, as Claude Code takes them) |
+| `tally` | `rows: [{ name, label?, unit?, value?, last?, step?, min?, max?, target?, group? }]` (up to 24), `submit?`: a stepper each; `last` shows the change from last time, `target` shows "of N" and a bar, rows with the same `group` sit on one line under it | the numbers by name |
+| `when` | `from?`, `to?` (YYYY-MM-DD; today and four weeks on, at most 93 days), `days?` (weekdays 0-6 that can be picked), `marks?: [{ date, label?, tone?: good, warn, busy or info, off? }]`, `times?` ("HH:MM"), `value?` (suggested), `multi?`, `weekStart?: 1`, `submit?` | `"YYYY-MM-DD"`, `{ date, time }` with times, or a list with `multi` |
+| `stats` | `tiles?: [{ label, value, unit?, delta?, good?: up or down, sub?, spark? }]`, `bars?: { title?, unit?, target?, items: [{ label, value }] }`, `heatmap?: { title?, unit?, days: { "YYYY-MM-DD": n }, from?, to?, max? }`, `note?` | none: only to look at (`DISPLAY_KINDS`), shown at once whatever `wait` says |
 | a `ui://` address, with `app` | whatever the app's page takes | whatever the page sends |
+
+**Other.** Every `choice` and every question ends with an Other option that carries its own text box (Ben, Nov 2026): `checkProps` adds one unless an option is already labelled Other… (that one is moved last) or `other: false`. The screen answers it as `{ other: "words" }` and the answer is `"Other: words"`; an Other picked without words is refused. A form's `select` with an option labelled Other shows a box under it when it's picked, answered the same way. Questions answer Other with the words alone, as Claude Code takes them.
 
 Words typed in the chat's box answer any block: `{ text, said: 'Answered in words instead: "…"' }`. A pick says itself the way the markdown carousel always has, `Picked 2 of 4: the misty harbor (D:\renders\harbor.png)`. A grouped pick says one line per group, with skipped groups saying "skipped".
 

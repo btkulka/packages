@@ -91,6 +91,14 @@ export interface ChatJob {
   since: number;
   /** How it ended, for the moment it stays shown after. */
   ended?: "completed" | "failed" | "stopped";
+  /** Folders and files it works in, from its prompt and its own tool calls (forward slashes): for a screen to say which app or package it's in. */
+  paths?: string[];
+  /** A scheduled one (kind "scheduled": a wakeup, a recurring task): when it next runs (ms since 1970). It isn't running till then. */
+  at?: number;
+  /** A scheduled one fires again after this time. */
+  recurring?: boolean;
+  /** A scheduled one's cron expression ("0 9 * * 1-5"). */
+  schedule?: string;
 }
 
 /** A chat: its own standing Claude Code session that the host keeps. */

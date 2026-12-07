@@ -1,17 +1,19 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { ChatAsk, ChatBlock, ChatCommand, ChatFile, ChatItem, ChatJob, ChatsState, ChatState, ClaudeMode, NewChatFile } from "../types.js";
-import { chatWord, MODES, needsSignIn, runningJobs, toolLabel } from "../words.js";
+import { chatWord, isScheduled, MODES, needsSignIn, runningJobs, toolLabel, whenWord } from "../words.js";
 import { BlockRow, BlocksContext } from "./blocks.js";
-import { useClaude, useStore, useTransport, useUi, type ClaudeUi, type Where } from "./context.js";
+import { CameraBox, CameraIcon, useHasCamera } from "./camera.js";
+import { useClaude, useStore, useTransport, useUi, type ClaudeUi, type Mention, type Where } from "./context.js";
 import { carriesFiles, Lightbox, PicsContext, prepare, Thumb, type Pending, type Pic } from "./images.js";
+import { matchMentions, mentionAt, tagOf, tagWords } from "./mentions.js";
 import { MenuButton } from "./menu.js";
 import { picksIn, picsIn } from "./picks.js";
-import { ChevronDown, HistoryIcon, XIcon } from "./primitives.js";
+import { ChevronDown, FileIcon, HistoryIcon, SendIcon, SkillIcon, StopIcon, XIcon } from "./primitives.js";
 import { PathButton, Prose } from "./prose.js";
 
 // One chat: its conversation (what's said, each tool call, asks, blocks to
 // answer), the reply being written, and the box to write in, with images and
-// files pasted, dropped or picked.
+// files pasted, dropped or picked, and photos from a camera on the computer.
 
 /** A paperclip: the attach button. */
 const ClipIcon = ({ size = 16 }: { size?: number }) => (
@@ -57,6 +59,93 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
   );
 }
 
+type ToolItem = Extract<ChatItem, { kind: "tool" }>;
+
+/** A string field off a row's detail (the input as JSON, cut at 300), unquoted; undefined when it isn't there or was cut. */
+function jsonField(detail: string, key: string): string | undefined {
+  const m = new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`).exec(detail);
+  try {
+    const v: unknown = m ? JSON.parse(m[1]) : undefined;
+    return typeof v === "string" && v.trim() ? v.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The skill a Skill call loads ("anthropic-skills:docx" is docx from that plugin) and its args: its input's `skill` and `args`, or once a `command` line ("/name args"). */
+function skillOf(detail: string | undefined): { name: string; plugin?: string; args?: string } | undefined {
+  const d = detail?.trim() ?? "";
+  const json = d.startsWith("{");
+  const words = json ? [] : d.split(/\s+/);
+  const ref = (json ? jsonField(d, "skill") : words[0])?.replace(/^\//, "");
+  if (!ref) return undefined;
+  const at = ref.lastIndexOf(":");
+  return { name: ref.slice(at + 1), plugin: at > 0 ? ref.slice(0, at) : undefined, args: (json ? jsonField(d, "args") : words.slice(1).join(" ")) || undefined };
+}
+
+/** A small card's mark at its end: a spinner while the call runs, the alert's ! when it failed, nothing once it's done. */
+const CardState = ({ state }: { state: ToolItem["state"] }) =>
+  state === "running" ? <span className="ck-tooldot" aria-label="Running" /> : state === "error" ? <span className="ck-chiprow__alert" aria-label="Failed">!</span> : null;
+
+/** Claude loading a skill: a small card with the sparkle and its /name, its args under it. A click shows what came back, as any tool row does. */
+function SkillRow({ item, skill }: { item: ToolItem; skill: NonNullable<ReturnType<typeof skillOf>> }) {
+  const [open, setOpen] = useState(false);
+  const full = `/${skill.plugin ? `${skill.plugin}:` : ""}${skill.name}`;
+  return (
+    <div className={`ck-tool ck-chiprow is-${item.state}`}>
+      <button type="button" className="ck-chiprow__card" title={`Skill ${full}${skill.args ? ` ${skill.args}` : ""}`} aria-expanded={item.result ? open : undefined} disabled={!item.result} onClick={() => setOpen(!open)}>
+        <span className="ck-chiprow__icon">
+          <SkillIcon size={13} />
+        </span>
+        <span className="ck-chiprow__text">
+          <span className="ck-chiprow__name">/{skill.name}</span>
+          {skill.args && <span className="ck-chiprow__sub">{skill.args}</span>}
+        </span>
+        <CardState state={item.state} />
+      </button>
+      {open && item.result && <pre className="ck-result">{item.result}</pre>}
+    </div>
+  );
+}
+
+/** Claude reading a file: a small card with the file's name and its folder under it, the folder cut from the left so its nearest part shows. A click shows what Claude read. */
+function ReadRow({ item, path }: { item: ToolItem; path: string }) {
+  const ui = useUi();
+  const [open, setOpen] = useState(false);
+  const shown = ui.showPath(path);
+  const cut = Math.max(shown.lastIndexOf("/"), shown.lastIndexOf("\\"));
+  const name = shown.slice(cut + 1) || shown;
+  const folder = cut > 0 ? shown.slice(0, cut) : "";
+  return (
+    <div className={`ck-tool ck-chiprow is-${item.state}`}>
+      <button type="button" className="ck-chiprow__card" title={`Read ${shown}`} aria-expanded={item.result ? open : undefined} disabled={!item.result} onClick={() => setOpen(!open)}>
+        <span className="ck-chiprow__icon">
+          <FileIcon size={13} />
+        </span>
+        <span className="ck-chiprow__text">
+          <span className="ck-chiprow__name">{name}</span>
+          {folder && (
+            <span className="ck-chiprow__sub ck-chiprow__path">
+              <bdi>{folder}</bdi>
+            </span>
+          )}
+        </span>
+        <CardState state={item.state} />
+      </button>
+      {open && item.result && <pre className="ck-result">{item.result}</pre>}
+      {item.images && <Thumbs pics={item.images} />}
+    </div>
+  );
+}
+
+/** A tool call's row: Skill and Read as small cards, any other as the usual line. */
+function KitToolRow({ item }: { item: ToolItem }) {
+  const skill = item.name === "Skill" ? skillOf(item.detail) : undefined;
+  if (skill) return <SkillRow item={item} skill={skill} />;
+  if (item.name === "Read" && item.detail && !item.detail.startsWith("{")) return <ReadRow item={item} path={item.detail} />;
+  return <ToolRow item={item} />;
+}
+
 /** A row's images: the person's on their message, or what a tool handed back. */
 const Thumbs = ({ pics }: { pics: NonNullable<Extract<ChatItem, { kind: "you" }>["images"]> }) => (
   <div className="ck-pics">
@@ -98,11 +187,16 @@ const Row = memo(
           {item.from && <div className="ck-from">{item.from}</div>}
         </div>
       );
-    if (item.kind === "you") return <div className="ck-you">{item.text}</div>;
+    if (item.kind === "you")
+      return (
+        <div className="ck-you">
+          <Tagged text={item.text} />
+        </div>
+      );
     if (item.kind === "claude") return <Prose text={item.text} />;
     if (item.kind === "tool" && item.block) return <BlockRow item={item as Extract<ChatItem, { kind: "tool" }> & { block: ChatBlock }} />;
-    // A tool the app draws its own way (ui.toolRow), else the usual row.
-    if (item.kind === "tool") return ui.toolRow?.(item) ?? <ToolRow item={item} />;
+    // A tool the app draws its own way (ui.toolRow), else the kit's row for it.
+    if (item.kind === "tool") return ui.toolRow?.(item) ?? <KitToolRow item={item} />;
     return <p className={`ck-note${item.error ? " is-error" : ""}`}>{item.text}</p>;
   },
   (prev, next) => sameItem(prev.item, next.item),
@@ -275,8 +369,16 @@ const toBase64 = async (f: File) => {
 };
 
 /** A job's kind in a word. */
-const JOB_KINDS: Record<string, string> = { local_bash: "Command", local_agent: "Agent", remote_agent: "Cloud agent", local_workflow: "Workflow", monitor: "Monitor", mcp_task: "Tool" };
-const jobKind = (j: ChatJob) => (j.agent === "main-session" ? "Session" : (JOB_KINDS[j.kind] ?? "Job"));
+const JOB_KINDS: Record<string, string> = { local_bash: "Command", local_agent: "Agent", remote_agent: "Cloud agent", local_workflow: "Workflow", monitor: "Monitor", mcp_task: "Tool", in_process_teammate: "Teammate" };
+const jobKind = (j: ChatJob) => (isScheduled(j) ? (j.recurring ? "Recurring" : "Wakeup") : j.agent === "main-session" ? "Session" : (JOB_KINDS[j.kind] ?? "Job"));
+
+/** A calendar: a scheduled job's mark, in place of the running dot. */
+const CalendarIcon = () => (
+  <svg className="ck-job__cal" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+    <path d="M3.5 10h17M8 3v4M16 3v4" />
+  </svg>
+);
 
 /** "12s", "3m 05s", "1h 02m". */
 function elapsed(ms: number) {
@@ -294,10 +396,14 @@ const JOB_ENDED = { completed: "Done", failed: "Failed", stopped: "Stopped" } as
  * just above the box: a row each with how long it's been going and what it's on, and how it went for a moment
  * after it ends. Claude picks the work back up by itself when one does.
  */
-function JobsBar({ jobs }: { jobs: ChatJob[] }) {
+function JobsBar({ jobs, chat }: { jobs: ChatJob[]; chat: ChatState }) {
+  const ui = useUi();
   const [now, setNow] = useState(() => Date.now());
   const [all, setAll] = useState(false);
-  const running = jobs.filter((j) => !j.ended).length;
+  const running = jobs.filter((j) => !j.ended && !isScheduled(j)).length;
+  const scheduled = jobs.filter(isScheduled).length;
+  // Running ones first, then what's scheduled, soonest first.
+  jobs = [...jobs.filter((j) => !isScheduled(j)), ...jobs.filter(isScheduled).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))];
   useEffect(() => {
     if (!running) return;
     setNow(Date.now());
@@ -308,28 +414,43 @@ function JobsBar({ jobs }: { jobs: ChatJob[] }) {
   return (
     <div className="ck-jobs" role="status" aria-label="Background jobs">
       <div className="ck-jobs__head">
-        <span className="ck-jobs__title">{running ? `Waiting on ${running === 1 ? "a background job" : `${running} background jobs`}` : jobs.length === 1 ? "Background job ended" : "Background jobs ended"}</span>
+        <span className="ck-jobs__title">
+          {running
+            ? `Waiting on ${running === 1 ? "a background job" : `${running} background jobs`}`
+            : scheduled === jobs.length
+              ? `Scheduled${scheduled > 1 ? ` (${scheduled})` : ""}`
+              : jobs.length - scheduled === 1
+                ? "Background job ended"
+                : "Background jobs ended"}
+        </span>
         {jobs.length > 3 && (
           <button type="button" className="ck-jobs__more" aria-expanded={all} onClick={() => setAll(!all)}>
             {all ? "Fewer" : `All ${jobs.length}`}
           </button>
         )}
       </div>
-      {shown.map((j) => (
-        <div key={j.id} className={`ck-job${j.ended ? ` is-${j.ended}` : ""}`}>
-          <span className="ck-job__dot" aria-hidden="true" />
+      {shown.map((j) => {
+        const icons = ui.jobIcons?.(j, chat);
+        const sched = isScheduled(j);
+        return (
+        <div key={j.id} className={`ck-job${j.ended ? ` is-${j.ended}` : ""}${sched ? " is-scheduled" : ""}`}>
+          {sched ? <CalendarIcon /> : <span className="ck-job__dot" aria-hidden="true" />}
           <span className="ck-job__kind">{jobKind(j)}</span>
           <span className="ck-job__title" title={j.title}>
+            {icons ? <span className="ck-job__icons">{icons}</span> : null}
             {j.title}
           </span>
-          <span className="ck-job__time">{j.ended ? JOB_ENDED[j.ended] : elapsed(now - j.since)}</span>
+          <span className="ck-job__time" title={sched ? (j.schedule ? `${j.recurring ? "Runs on" : "Runs at"} ${j.schedule}` : undefined) : undefined}>
+            {sched ? (j.at !== undefined ? `${j.recurring ? "Next " : ""}${whenWord(j.at, now)}` : "Scheduled") : j.ended ? JOB_ENDED[j.ended] : elapsed(now - j.since)}
+          </span>
           {j.line && (
             <span className="ck-job__line" title={j.line}>
               {j.line}
             </span>
           )}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -394,6 +515,62 @@ function SlashMenu({ list, at, loading, onPick, onAt }: { list: ChatCommand[]; a
   );
 }
 
+/** The @ menu above the box: what the app offers to tag for what's typed after the @; a click (or Tab, Enter) puts it in the box. */
+function MentionMenu({ list, at, onPick, onAt }: { list: Mention[]; at: number; onPick: (m: Mention) => void; onAt: (i: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.querySelector(".is-at")?.scrollIntoView({ block: "nearest" });
+  }, [at, list]);
+  return (
+    <div ref={box} id="ck-mention" className="ck-slash" role="listbox" aria-label="Tag">
+      {list.map((m, i) => (
+        <button
+          key={m.id}
+          id={`ck-mention-${i}`}
+          type="button"
+          role="option"
+          aria-selected={i === at}
+          className={`ck-slash__row ck-mention${i === at ? " is-at" : ""}`}
+          // The box keeps the focus, so typing goes on.
+          onMouseDown={(e) => e.preventDefault()}
+          onMouseMove={() => i !== at && onAt(i)}
+          onClick={() => onPick(m)}
+        >
+          {m.icon && <span className="ck-mention__icon">{m.icon}</span>}
+          <span className="ck-mention__text">
+            <span className="ck-mention__name">{m.name}</span>
+            {m.sub && <span className="ck-slash__desc">{m.sub}</span>}
+          </span>
+          {m.kind && <span className="ck-mention__kind">{m.kind}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A sent message's words, each @name (or @id, @tag) the app offers to tag (ui.mentions) standing out as a tag. */
+function Tagged({ text }: { text: string }) {
+  const ui = useUi();
+  const parts = useMemo(() => {
+    const words = text.includes("@") && ui.mentions ? tagWords(ui.mentions()) : [];
+    if (!words.length) return [text];
+    // Longest first, so "@Gourmet Guru" is one tag and not "Gourmet" with words after it.
+    const re = new RegExp(`(^|[\\s(])@(${[...new Set(words)].sort((a, b) => b.length - a.length).map(escapeRe).join("|")})(?![\\p{L}\\p{N}_-])`, "giu");
+    const out: ReactNode[] = [];
+    let last = 0;
+    for (const m of text.matchAll(re)) {
+      const at = m.index + m[1].length;
+      out.push(text.slice(last, at), <span key={at} className="ck-tag">@{m[2]}</span>);
+      last = at + 1 + m[2].length;
+    }
+    out.push(text.slice(last));
+    return out;
+  }, [text, ui]);
+  return <>{parts}</>;
+}
+
 /** How often a chat on screen says so (the host lets the session of one unseen for 5 minutes go). */
 const SEEN_EVERY_MS = 60_000;
 
@@ -454,6 +631,9 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const [pics, setPics] = useState<Pending[]>(waiting.get(chat.id) ?? []);
   const [files, setFiles] = useState<PendingFile[]>(waitingFiles.get(chat.id) ?? []);
   const [dropping, setDropping] = useState(false);
+  // A camera plugged in (not on a phone, whose file picker has its own): the composer offers Take a photo.
+  const hasCamera = useHasCamera(ui.phone);
+  const [camera, setCamera] = useState(false);
   // The lightbox: on the chat's images, or on a carousel's set, with its Pick (`onPick`; `toggle`, a block's several to pick).
   const [box, setBox] = useState<{ pics: Pic[]; at: number; onPick?: (i: number) => void; picked?: readonly number[]; toggle?: boolean }>();
   const [signing, setSigning] = useState(false);
@@ -470,6 +650,14 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const typed = t.commands && !slashOff ? /^\/(\S*)$/.exec(text)?.[1] : undefined;
   const slashing = typed !== undefined;
   const matches = useMemo(() => (typed !== undefined ? matchCommands(commands ?? [], typed) : []), [slashing, commands, typed]);
+  // The @ menu: what the app offers to tag (ui.mentions) for the @ being typed before the caret, until Escape closes it
+  // for that @ (`tagOff`, where it starts) or a pick finishes the tag.
+  const [caret, setCaret] = useState(0);
+  const [tagOff, setTagOff] = useState<number>();
+  const [tagAt, setTagAt] = useState(0);
+  const tagging = ui.mentions && !slashing ? mentionAt(text, caret) : undefined;
+  const offered = useMemo(() => (tagging && tagging.start !== tagOff ? matchMentions(ui.mentions?.() ?? [], tagging.query) : []), [tagging?.start, tagging?.query, tagOff, ui]);
+  const tagOpen = offered.length > 0;
 
   const { items, asks, mode } = chat;
   const working = chat.status === "working" || chat.status === "starting";
@@ -514,6 +702,21 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const pickCommand = (c: ChatCommand) => {
     setText(`/${c.name} `);
     input.current?.focus({ preventScroll: true });
+  };
+
+  useEffect(() => setTagAt(0), [tagging?.query]);
+
+  /** A tag from the @ menu in place of the @ and what was typed after it, then a space and the caret after that. */
+  const pickMention = (m: Mention) => {
+    if (!tagging) return;
+    const before = `${text.slice(0, tagging.start)}@${tagOf(m)} `;
+    const after = text.slice(caret).replace(/^ /, "");
+    setText(before + after);
+    setCaret(before.length);
+    requestAnimationFrame(() => {
+      input.current?.focus({ preventScroll: true });
+      input.current?.setSelectionRange(before.length, before.length);
+    });
   };
 
   // A session let go as idle starts again as the next message is typed.
@@ -665,6 +868,87 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const signedOut = needsSignIn(chat.error);
   const slashOpen = slashing && (matches.length > 0 || loadingCommands || commands !== undefined);
 
+  const attachButtons = (
+    <>
+      <Tooltip label="Attach images or files" sub="Or paste or drop them here">
+        <button type="button" className="ck-iconbtn" aria-label="Attach images or files" onClick={() => picker.current?.click()}>
+          <ClipIcon />
+        </button>
+      </Tooltip>
+      {hasCamera && (
+        <Tooltip label="Take a photo" sub="With the camera on this computer">
+          <button type="button" className="ck-iconbtn" aria-label="Take a photo" aria-pressed={camera} onClick={() => setCamera(true)}>
+            <CameraIcon />
+          </button>
+        </Tooltip>
+      )}
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          void attach([...(e.target.files ?? [])]);
+          e.target.value = "";
+        }}
+      />
+    </>
+  );
+  // On a phone the composer is one box: the words, and under them Attach, the mode as one chip (its menu the choice,
+  // each mode with what it does, since five words across leave no room) and a round Send. Send and Stop are pressed
+  // without taking the focus, so the keyboard stays up for the next message.
+  const sendRow = ui.phone ? (
+    <div className="ck-row ck-send">
+      {attachButtons}
+      <MenuButton
+        className="ck-chip ck-mode"
+        label={`How Claude asks: ${MODES.find((m) => m.value === mode)?.label ?? mode}`}
+        above
+        items={() =>
+          modes.map((m) => ({
+            id: m.value,
+            label: (
+              <span className="ck-modeopt">
+                <span>{m.label}</span>
+                <small>{m.hint}</small>
+              </span>
+            ),
+            checked: m.value === mode,
+          }))
+        }
+        onSelect={(item) => item.id && setMode(item.id as ClaudeMode)}
+      >
+        {MODES.find((m) => m.value === mode)?.label ?? mode}
+        <ChevronDown />
+      </MenuButton>
+      <span className="ck-grow" />
+      {working && !ready ? (
+        <button type="button" className="ck-sendbtn is-stop" aria-label="Stop" onPointerDown={(e) => e.preventDefault()} onClick={() => void t.stop(chat.id)}>
+          <StopIcon />
+        </button>
+      ) : (
+        <button type="button" className="ck-sendbtn" aria-label="Send" disabled={!ready} onPointerDown={(e) => e.preventDefault()} onClick={send}>
+          <SendIcon />
+        </button>
+      )}
+    </div>
+  ) : (
+    <div className="ck-row ck-send">
+      <SegmentedControl label="How Claude asks" value={mode} onChange={(v) => setMode(v as ClaudeMode)} options={modes.map((m) => ({ value: m.value, label: m.label }))} />
+      <span className="ck-grow" />
+      {attachButtons}
+      {working && !ready ? (
+        <Button variant="glass" size="sm" onClick={() => void t.stop(chat.id)}>
+          Stop
+        </Button>
+      ) : (
+        <Button variant="primary" size="sm" disabled={!ready} onClick={send}>
+          Send
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div
       className="ck-view"
@@ -696,7 +980,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
             >
               {!items.length && chat.status !== "working" && (
                 <div className="ck-empty">
-                  <p className="ck-headline">{chat.about ? `Ask about ${chat.about}.` : "Ask anything, or ask for code."}</p>
+                  <p className="ck-headline">{chat.about ? `Ask about ${chat.about}.` : (ui.headline ?? "Ask anything, or ask for code.")}</p>
                   <p className="ck-callout ck-ink3">
                     {intro ?? `Claude Code in ${ui.showPath(chat.folder)}, with your skills, CLAUDE.md files and MCP servers.`}{ui.emptyNote ? ` ${ui.emptyNote}` : ""}
                   </p>
@@ -742,8 +1026,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
         {ui.rail?.(chat, where)}
       </div>
 
-      <footer className="ck-foot">
-        {chat.jobs && chat.jobs.length > 0 && <JobsBar jobs={chat.jobs} />}
+      <footer className={ui.phone ? "ck-foot is-phone" : "ck-foot"}>
+        {chat.jobs && chat.jobs.length > 0 && <JobsBar jobs={chat.jobs} chat={chat} />}
         {(pics.length > 0 || files.length > 0) && (
           <div className="ck-tray" aria-label="Images and files to send">
             {pics.map((p) => (
@@ -767,20 +1051,24 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
           </div>
         )}
         {slashOpen && <SlashMenu list={matches} at={slashAt} loading={loadingCommands} onPick={pickCommand} onAt={setSlashAt} />}
+        {tagOpen && <MentionMenu list={offered} at={tagAt} onPick={pickMention} onAt={setTagAt} />}
         <div className={`ck-inputbox${text || pics.length || files.length ? " has-draft" : ""}`}>
         <textarea
           ref={input}
           className="ck-input"
           rows={1}
-          role={t.commands ? "combobox" : undefined}
-          aria-expanded={t.commands ? slashOpen : undefined}
-          aria-controls={slashOpen ? "ck-slash" : undefined}
-          aria-activedescendant={slashOpen && matches.length ? `ck-slash-${slashAt}` : undefined}
-          placeholder={chat.blocks?.length ? "Answer above, or type your answer…" : chat.about ? `Ask about ${chat.about}…` : "Ask, or ask for code…"}
+          role={t.commands || ui.mentions ? "combobox" : undefined}
+          aria-expanded={t.commands || ui.mentions ? slashOpen || tagOpen : undefined}
+          aria-controls={slashOpen ? "ck-slash" : tagOpen ? "ck-mention" : undefined}
+          aria-activedescendant={slashOpen && matches.length ? `ck-slash-${slashAt}` : tagOpen ? `ck-mention-${tagAt}` : undefined}
+          placeholder={chat.blocks?.length ? "Answer above, or type your answer…" : chat.about ? `Ask about ${chat.about}…` : (ui.placeholder ?? "Ask, or ask for code…")}
           aria-label="Message Claude"
           value={text}
           onChange={(e) => {
             setText(e.target.value);
+            setCaret(e.target.selectionStart);
+            // Out of the @ Escape closed, the close is forgotten: the next @ opens the menu again.
+            if (tagOff !== undefined && mentionAt(e.target.value, e.target.selectionStart)?.start !== tagOff) setTagOff(undefined);
             // Out of a command's name (or the slash gone), Escape's close is forgotten: the next slash opens the menu again.
             if (slashOff && !/^\/\S*$/.test(e.target.value)) setSlashOff(false);
             // Typing to a chat whose session isn't up starts it, so it's warm (or nearly) by the time it's sent.
@@ -789,6 +1077,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               void t.start(chat.id).catch(() => undefined);
             }
           }}
+          // The caret moved (keys, a click): the @ menu follows the @ it's after, if any.
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
             // A copied image or file attaches; text that came with it (a spreadsheet's cells) pastes as text instead.
             const pasted = [...e.clipboardData.files];
@@ -799,6 +1089,23 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
           // A phone's keyboard has no Shift+Enter, so there Enter is a new line and Send sends.
           enterKeyHint={ui.phone ? "enter" : "send"}
           onKeyDown={(e) => {
+            if (tagOpen && tagging && !e.nativeEvent.isComposing) {
+              const n = offered.length;
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                return setTagAt((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+              }
+              // Tab, or Enter on a desktop: the tag into the box, and the message goes on after it.
+              if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !ui.phone)) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                e.preventDefault();
+                return pickMention(offered[Math.min(tagAt, n - 1)]);
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                return setTagOff(tagging.start);
+              }
+            }
             if (slashOpen && !e.nativeEvent.isComposing) {
               const n = matches.length;
               if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -839,59 +1146,29 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               setPics([]);
               setFiles([]);
               setSlashOff(false);
+              setTagOff(undefined);
               input.current?.focus();
             }}
           >
             <XIcon size={12} />
           </button>
         )}
+        {ui.phone && sendRow}
         </div>
-        <div className="ck-row ck-send">
-          {/* Five words across leave no room for Send on a phone: there the mode is one chip, and its menu the choice. */}
-          {ui.phone ? (
-            <MenuButton
-              className="ck-chip ck-mode"
-              label={`How Claude asks: ${MODES.find((m) => m.value === mode)?.label ?? mode}`}
-              above
-              items={() => modes.map((m) => ({ id: m.value, label: m.label, checked: m.value === mode }))}
-              onSelect={(item) => item.id && setMode(item.id as ClaudeMode)}
-            >
-              {MODES.find((m) => m.value === mode)?.label ?? mode}
-              <ChevronDown />
-            </MenuButton>
-          ) : (
-            <SegmentedControl label="How Claude asks" value={mode} onChange={(v) => setMode(v as ClaudeMode)} options={modes.map((m) => ({ value: m.value, label: m.label }))} />
-          )}
-          <span className="ck-grow" />
-          <Tooltip label="Attach images or files" sub="Or paste or drop them here">
-            <button type="button" className="ck-iconbtn" aria-label="Attach images or files" onClick={() => picker.current?.click()}>
-              <ClipIcon />
-            </button>
-          </Tooltip>
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              void attach([...(e.target.files ?? [])]);
-              e.target.value = "";
-            }}
-          />
-          {working && !ready ? (
-            <Button variant="glass" size="sm" onClick={() => void t.stop(chat.id)}>
-              Stop
-            </Button>
-          ) : (
-            <Button variant="primary" size="sm" disabled={!ready} onClick={send}>
-              Send
-            </Button>
-          )}
-        </div>
-        {hint && <span className="ck-caption ck-ink3">{hint}</span>}
+        {!ui.phone && sendRow}
+        {hint && !ui.phone && <span className="ck-caption ck-ink3">{hint}</span>}
       </footer>
 
       {dropping && <div className="ck-drop">Drop images or files to attach them</div>}
+      {camera && (
+        <CameraBox
+          onTake={(photo) => void attach([photo])}
+          onClose={() => {
+            setCamera(false);
+            input.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {box && (
         <Lightbox
           pics={box.pics}

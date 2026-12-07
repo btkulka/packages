@@ -242,6 +242,28 @@
 .ck-chatdot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .ck-chatdot.is-working { background: var(--ck-claude); animation: ck-think 1.6s ease-in-out infinite; }
 .ck-chatdot.is-alert { background: var(--ck-alert); }
+/* On a phone (ClaudeUi.phone) there are no chips: the header's name, with a ▾, opens the chats as a list in the
+   chat's place (panel.tsx's ChatList), the chat staying drawn under it (.ck-stage). A dot by the ▾ says another chat
+   is working or waiting. */
+.ck-root .ck-headpick { align-items: flex-start; text-align: left; color: inherit; padding: 4px 6px; margin: -4px -6px; border-radius: 10px; }
+.ck-root .ck-headpick:active { background: var(--ck-surface-3); }
+.ck-headname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.ck-headname > .ck-where { min-width: 0; }
+.ck-headname > svg { flex: none; color: var(--ck-ink-3); transition: rotate var(--ck-quick); }
+.ck-headpick[aria-expanded="true"] .ck-headname > svg { rotate: 180deg; }
+.ck-headpick > .ck-caption { max-width: 100%; }
+.ck-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ck-stage[hidden] { display: none; }
+.ck-chatlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 10px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ck-chatlist__top { gap: 8px; padding: 0 4px; }
+.ck-chatlist__rows { display: flex; flex-direction: column; }
+.ck-chatrow { display: flex; align-items: center; gap: 4px; border-radius: var(--ck-radius); }
+.ck-chatrow + .ck-chatrow { box-shadow: 0 -1px 0 var(--ck-stroke); }
+.ck-chatrow.is-on { background: var(--ck-selected); box-shadow: none; }
+.ck-chatrow.is-on + .ck-chatrow { box-shadow: none; }
+.ck-root .ck-chatrow__open { flex: 1 1 auto; min-height: 58px; text-align: left; color: inherit; }
+.ck-root .ck-chatrow.is-on .ck-chatrow__open:hover { background: none; }
+.ck-chatrow__x { margin-right: 6px; }
 
 .ck-view { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 /* The conversation and, at its right edge, the app's rail (ClaudeUi.rail) when it draws one. */
@@ -292,6 +314,20 @@
 .ck-tool.is-error .ck-tooldot { background: var(--ck-alert); }
 .ck-toolname { flex: none; color: var(--ck-ink); }
 .ck-tooldetail { min-width: 0; color: var(--ck-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Skill and Read rows (chat.tsx's SkillRow, ReadRow): a small card instead of the mono line. Its mark, then the skill's
+   /name over its args, or the file's name over its folder (cut from the left, so the nearest folders show); a spinner
+   while it runs, the alert's ! when it failed. A click shows the result, as any tool row does. */
+.ck-tool + .ck-chiprow, .ck-chiprow + .ck-tool { margin-top: -4px; }
+.ck-chiprow__card { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 10px 4px 4px; border-radius: 10px; background: var(--ck-surface-2); box-shadow: inset 0 0 0 1px var(--ck-stroke); font: 500 12.5px/16px var(--ck-font); color: var(--ck-ink-2); text-align: left; transition: background var(--ck-quick); }
+.ck-chiprow__card:not(:disabled):hover { background: var(--ck-surface-3); }
+.ck-chiprow__icon { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: var(--ck-surface-3); color: var(--ck-ink-2); }
+.ck-chiprow.is-error .ck-chiprow__icon { color: var(--ck-alert); }
+.ck-chiprow__text { display: flex; flex-direction: column; min-width: 0; }
+.ck-chiprow__name { min-width: 0; font-weight: 600; color: var(--ck-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-chiprow__sub { min-width: 0; font: 500 11px/14px var(--ck-font); color: var(--ck-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-chiprow__path { direction: rtl; text-align: left; }
+.ck-chiprow .ck-tooldot { margin-left: 2px; }
+.ck-chiprow__alert { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--ck-alert); color: var(--ck-surface); font: 700 11px/1 var(--ck-font); }
 .ck-note { margin: 0; text-align: center; font: 500 12px/16px var(--ck-font); color: var(--ck-ink-3); }
 .ck-note.is-error { color: var(--ck-alert); text-align: left; white-space: pre-wrap; }
 .ck-ask { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; background: var(--ck-ask-bg); box-shadow: inset 0 0 0 1px var(--ck-stroke-strong); }
@@ -320,6 +356,28 @@
 .ck-input::placeholder { color: var(--ck-ink-3); }
 .ck-send { gap: 8px; }
 .ck-mode { gap: 4px; }
+/* On a phone the composer is one box (ChatView's sendRow): the words, then Attach, the mode and a round Send under
+   them, with no line about the mode under it all (its menu says what each does). */
+.ck-foot.is-phone { gap: 8px; }
+.ck-foot.is-phone .ck-inputbox { padding: 2px 6px 6px; border-radius: 22px; background: var(--ck-field); border: 1px solid var(--ck-field-border); transition: border-color var(--ck-quick); }
+.ck-foot.is-phone .ck-inputbox:focus-within { border-color: var(--ck-focus); }
+.ck-foot.is-phone .ck-input { min-height: 38px; padding: 9px 8px 5px; border: 0; border-radius: 0; background: none; }
+.ck-foot.is-phone .ck-input:focus-visible { outline: none; }
+.ck-foot.is-phone .ck-inputbox.has-draft .ck-input { padding-right: 34px; }
+.ck-foot.is-phone .ck-send { gap: 4px; }
+.ck-foot.is-phone .ck-iconbtn:not(.ck-inputclear) { width: 36px; height: 36px; border-radius: 50%; }
+.ck-foot.is-phone .ck-mode { height: 32px; }
+.ck-sendbtn { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--ck-accent); color: var(--ck-accent-ink); transition: opacity var(--ck-quick), transform var(--ck-quick); }
+.ck-sendbtn:disabled { opacity: 0.35; }
+.ck-sendbtn:active:not(:disabled) { transform: scale(0.92); }
+.ck-sendbtn.is-stop { background: var(--ck-surface-3); color: var(--ck-ink); }
+/* A mode in the phone's mode menu: its name, and what it does under it. */
+.ck-modeopt { display: flex; flex-direction: column; gap: 1px; white-space: normal; }
+.ck-modeopt > span { font-weight: 600; }
+/* Longhands with a fallback: an app's own Menu may draw outside .ck-root, where the kit's variables aren't set. */
+.ck-modeopt small { font-size: 12px; font-weight: 400; line-height: 16px; color: var(--ck-ink-3, currentColor); }
+.ck-menu__item:has(.ck-modeopt) { padding-block: 6px; }
+.ck-menu__label:has(.ck-modeopt) { white-space: normal; }
 
 .ck-pics { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .ck-tool .ck-pics { justify-content: flex-start; padding-left: 15px; }
@@ -395,6 +453,16 @@
 .ck-lightbox__nav.is-next { right: 20px; }
 .ck-lightbox .ck-iconbtn { color: #f5f5f7; }
 
+/* Take a photo (CameraBox): the lightbox's frame round the camera's live picture, then the still. Not mirrored:
+   the picture is what the photo will be. */
+.ck-camera .ck-lightbox__stage { position: relative; padding-inline: 24px; }
+.ck-camera video, .ck-camera .ck-lightbox__stage img { max-width: calc(100vw - 48px); max-height: calc(100vh - 120px); object-fit: contain; border-radius: 6px; background: #000; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); }
+.ck-camera video.is-hidden { display: none; }
+.ck-camera__flash { position: absolute; inset: 0; background: #fff; pointer-events: none; animation: ck-flash 220ms ease-out forwards; }
+@keyframes ck-flash { from { opacity: 0.75; } to { opacity: 0; } }
+.ck-root button.ck-camera__pick { max-width: 50%; color: #f5f5f7; border-color: rgba(245, 245, 247, 0.3); }
+.ck-root button.ck-camera__pick:hover { color: #fff; border-color: rgba(245, 245, 247, 0.6); }
+
 /* A chat in a page of its own (ClaudeChat): the panel's chat filling it, its column kept to a readable width. */
 .ck-page { --ck-gutter: max(18px, calc((100% - 860px) / 2)); height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .ck-page__head { padding-inline: var(--ck-gutter); }
@@ -402,7 +470,7 @@
 .ck-page__gone { margin: auto; text-align: center; align-items: center; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ck-drawer, .ck-toast, .ck-menu, .ck-slash, .ck-lightbox { animation-duration: 1ms; }
+  .ck-drawer, .ck-toast, .ck-menu, .ck-slash, .ck-lightbox, .ck-camera__flash { animation-duration: 1ms; }
   .ck-card__open img { transition: none; }
   .ck-fab.is-working .ck-mark, .ck-fab__dot.is-working, .is-streaming .ck-prose > :last-child::after, .ck-chatdot.is-working, .ck-thinking::before { animation: none; }
 }
@@ -422,6 +490,14 @@
 .ck-slash__desc { font: 400 12px/16px var(--ck-font); color: var(--ck-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-slash__none { margin: 0; padding: 6px 10px; font: 400 12.5px/18px var(--ck-font); color: var(--ck-ink-3); }
 
+/* The @ menu (in the / menu's box): what can be tagged, each with its icon, a line under its name and what it is at the end; a tag in a sent message stands out. */
+.ck-slash__row.ck-mention { flex-direction: row; align-items: center; gap: 10px; }
+.ck-mention__icon { flex: none; display: grid; place-items: center; }
+.ck-mention__text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.ck-mention__name { font: 600 13px/18px var(--ck-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-mention__kind { flex: none; font: 500 11px/16px var(--ck-font); color: var(--ck-ink-3); }
+.ck-tag { padding: 0 4px; border-radius: 5px; background: var(--ck-selected); box-shadow: inset 0 0 0 1px var(--ck-selected-border); font-weight: 600; }
+
 /* The background jobs a chat waits on, just above the box: a row each, its dot pulsing while it runs. */
 .ck-jobs { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 12px; background: var(--ck-surface-2); border: 1px solid var(--ck-stroke); }
 .ck-jobs__head { display: flex; align-items: center; gap: 8px; }
@@ -436,6 +512,11 @@
 .ck-job__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-job__time { font: 400 12px/18px var(--ck-mono); color: var(--ck-ink-3); font-variant-numeric: tabular-nums; }
 .ck-job.is-failed .ck-job__time { color: var(--ck-alert); }
+.ck-job__cal { color: var(--ck-ink-2); margin: 0 -3px; }
+.ck-job.is-scheduled .ck-job__kind { color: var(--ck-ink-3); }
+.ck-job.is-scheduled .ck-job__time { color: var(--ck-ink-2); }
+.ck-job__icons { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; vertical-align: -3px; }
+.ck-job__icons > * { flex: none; }
 .ck-job__line { grid-column: 3 / 5; font-size: 12px; line-height: 16px; color: var(--ck-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes ck-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .ck-job__dot { animation: none; } }

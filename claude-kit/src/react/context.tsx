@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createClaudeStore, type ClaudeSnapshot, type ClaudeStore } from "../client/index.js";
-import type { ChatItem, ChatState, ClaudeMode, ClaudeTransport } from "../types.js";
+import type { ChatItem, ChatJob, ChatState, ClaudeMode, ClaudeTransport } from "../types.js";
 import { relTime, showPath } from "../words.js";
 import { builtIns, type Components, type MenuItem } from "./primitives.js";
 
@@ -10,6 +10,23 @@ import { builtIns, type Components, type MenuItem } from "./primitives.js";
 
 /** Where a chat is drawn: the panel or drawer, a page or tab of its own, or that popped out into a window of its own. */
 export type Where = "panel" | "tab" | "window";
+
+/** Something the person can tag with @ in the box (Benhäus: an app, a Todoist task). Picked, `@name` (or `@tag`) goes in the message; the host's `augment` reads it there. */
+export interface Mention {
+  id: string;
+  name: string;
+  /** What it is, at the row's end: "App". */
+  kind?: string;
+  /** A line under its name. */
+  sub?: string;
+  icon?: ReactNode;
+  /** What it's found by, strongest first, when not its name then its id: a Todoist task's code, then its title. A match on an earlier word always ranks above one on a later word. */
+  words?: string[];
+  /** What a pick puts after the @, when not its name: a task's code. */
+  tag?: string;
+  /** Offered only once something's typed after the @: there are too many to list (Todoist's tasks). */
+  typed?: boolean;
+}
 
 export interface ClaudeUi {
   /** The app's own Button, Tooltip, Menu, SegmentedControl and SearchField, with the built-ins' props. */
@@ -40,6 +57,10 @@ export interface ClaudeUi {
   toolRow?(item: Extract<ChatItem, { kind: "tool" }>): ReactNode;
   /** A thin column of the app's at a chat's right edge, beside the conversation (Benhäus: the apps whose context it has loaded). Nothing, and the conversation has the width. */
   rail?(chat: ChatState, where: Where): ReactNode;
+  /** Small icons on a background job's row for where it works (its `paths`: Benhäus draws the apps and packages they're in). Nothing, and the row has none. */
+  jobIcons?(job: ChatJob, chat: ChatState): ReactNode;
+  /** What @ in the box offers to tag, read as the menu opens. Given this, @ opens it and tagged names stand out in sent messages. */
+  mentions?(): Mention[];
   /** A path as the app shows paths. */
   showPath(path: string): string;
   relTime(iso: string): string;
@@ -49,6 +70,10 @@ export interface ClaudeUi {
   title: string;
   /** Said under the empty chat's first line, after where it works. */
   emptyNote?: string;
+  /** The empty chat's first line, for a chat about nothing in particular: "Ask anything, or ask for code." */
+  headline?: string;
+  /** The message box's placeholder, likewise: "Ask, or ask for code…" */
+  placeholder?: string;
   /** Where Past chats come from, for its caption: "on this machine". */
   machine: string;
   /** Where menus, the lightbox and toasts go: document.body (the element passes its shadow root's). */

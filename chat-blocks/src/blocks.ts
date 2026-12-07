@@ -11,8 +11,12 @@
 export type BlockState = "waiting" | "answered" | "expired" | "shown";
 
 /** The kinds every chat draws. An app page's kind is its ui:// address instead (with `app`). */
-export const BUILT_IN = ["pick", "choice", "confirm", "form", "questions"] as const;
+export const BUILT_IN = ["pick", "choice", "confirm", "form", "questions", "tally", "when", "stats"] as const;
 export type BuiltInKind = (typeof BUILT_IN)[number];
+
+/** Kinds that are only to look at (stats): put up and returned at once, whatever the call's `wait` says. */
+export const DISPLAY_KINDS: readonly string[] = ["stats"];
+export const isDisplayKind = (kind: string) => DISPLAY_KINDS.includes(kind);
 
 /** An image to pick: a path, file:, data: or http(s) address, or a kept image's id. */
 export interface PickImage {
@@ -44,11 +48,15 @@ export interface PickProps {
 export interface ChoiceOption {
   label: string;
   description?: string;
+  /** Other: the option carries a text box, and what's typed in it is the answer ("Other: …"). Any option labelled Other… is one. */
+  other?: true;
 }
 export interface ChoiceProps {
   options: ChoiceOption[];
   /** Several may be chosen (answered as a list of labels). */
   multi?: boolean;
+  /** false leaves out the Other option every choice otherwise ends with. */
+  other?: false;
 }
 
 export interface ConfirmProps {
@@ -88,6 +96,103 @@ export interface Question {
 }
 export interface QuestionsProps {
   questions: Question[];
+}
+
+/** One number to log: a stepper with its unit, the last value and the change from it. */
+export interface TallyRow {
+  /** Its key in the answer. */
+  name: string;
+  label?: string;
+  /** "lb", "reps", "min", "mi". */
+  unit?: string;
+  /** What it starts at: else `last`, else `min`, else 0. */
+  value?: number;
+  /** The value last time, shown with the change from it. */
+  last?: number;
+  /** What one press adds (1). */
+  step?: number;
+  min?: number;
+  max?: number;
+  /** The goal, shown as "of 10". */
+  target?: number;
+  /** Rows with the same group sit on one line under it ("Set 1": reps and weight). */
+  group?: string;
+}
+export interface TallyProps {
+  rows: TallyRow[];
+  /** The submit button: "Log it". */
+  submit?: string;
+}
+
+/** A day marked on a when block's calendar. */
+export interface WhenMark {
+  /** YYYY-MM-DD. */
+  date: string;
+  /** What's on it: "Drop", "Busy", "Legs". */
+  label?: string;
+  tone?: "good" | "warn" | "busy" | "info";
+  /** It can't be picked. */
+  off?: boolean;
+}
+/** Days on a calendar to pick from, and a time on the day when `times` are given. */
+export interface WhenProps {
+  /** First day shown, YYYY-MM-DD (today). */
+  from?: string;
+  /** Last day shown (four weeks on from `from`), at most 93 days on. */
+  to?: string;
+  /** The weekdays that can be picked, 0 Sunday to 6 Saturday (every one): [5] for Fridays only. */
+  days?: number[];
+  marks?: WhenMark[];
+  /** Times of day to pick after the day, "HH:MM" in 24 hours. */
+  times?: string[];
+  /** The day suggested, picked to start with (a list with multi). */
+  value?: string | string[];
+  /** Several days (answered as a list). */
+  multi?: boolean;
+  /** 0 starts weeks on Sunday (the default), 1 on Monday. */
+  weekStart?: 0 | 1;
+  submit?: string;
+}
+
+/** A figure in a stats block: the number, its change, a line or a sparkline. */
+export interface StatTile {
+  label: string;
+  value: number | string;
+  unit?: string;
+  /** The change, signed: +3, -1.5. */
+  delta?: number;
+  /** Which way is good for the change ("up"). */
+  good?: "up" | "down";
+  /** A line under it: "best 41 days", "this week". */
+  sub?: string;
+  /** Recent values, oldest first, drawn as a sparkline. */
+  spark?: number[];
+}
+export interface StatBars {
+  title?: string;
+  unit?: string;
+  /** A line across the bars at the goal. */
+  target?: number;
+  items: { label: string; value: number }[];
+}
+export interface StatHeatmap {
+  title?: string;
+  unit?: string;
+  /** Values by day (YYYY-MM-DD); a day left out is nothing. */
+  days: Record<string, number>;
+  /** The range drawn (the first and last days given). */
+  from?: string;
+  to?: string;
+  /** The value that's fully lit (the highest given). */
+  max?: number;
+}
+/** Figures to look at: tiles, a bar series and a calendar heatmap, any of them. Shown, never asked. */
+export interface StatsProps {
+  tiles?: StatTile[];
+  bars?: StatBars;
+  heatmap?: StatHeatmap;
+  /** A line under it all. */
+  note?: string;
 }
 
 /** What Claude asks for: a kind, the words around it and the kind's props. */
@@ -131,6 +236,7 @@ const MAX_IMAGES = 24;
 const MAX_GROUPS = 20;
 const MAX_OPTIONS = 12;
 const MAX_FIELDS = 12;
+const MAX_TALLY = 24;
 const FIELD_TYPES: readonly FieldType[] = ["text", "textarea", "number", "select", "checkbox"];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -149,11 +255,121 @@ function image(v: unknown, i: number): PickImage {
   return { ref, alt: str(v.alt) ?? str(v.caption), name: str(v.name) };
 }
 
+/** An Other option: one labelled Other… ("Other", "Other (I'll describe it)"), whose text box is the answer. */
+export const isOther = (label: string) => /^other\b/i.test(label.trim());
+/** The Other option a choice or question ends with when it doesn't have one. */
+export const OTHER_OPTION: ChoiceOption = { label: "Other", description: "Something else: type it here", other: true };
+/** An Other answer: "Other: make it blue". */
+export const otherWords = (text: string) => `Other: ${text.trim()}`;
+
 function option(v: unknown, i: number, what = "options"): ChoiceOption {
-  if (typeof v === "string" && v.trim()) return { label: v.trim() };
+  if (typeof v === "string" && v.trim()) return isOther(v) ? { label: v.trim(), other: true } : { label: v.trim() };
   const label = isObj(v) ? str(v.label) : undefined;
   if (!label || !isObj(v)) throw new Error(`${what}[${i}]: needs a label.`);
-  return { label, description: str(v.description) };
+  return { label, description: str(v.description), other: v.other === true || isOther(label) || undefined };
+}
+
+/** Options with an Other at the end: the one given (moved last), or OTHER_OPTION. */
+function withOther(options: ChoiceOption[]): ChoiceOption[] {
+  const other = options.find((o) => o.other);
+  return [...options.filter((o) => !o.other), other ?? OTHER_OPTION];
+}
+
+/* Days: YYYY-MM-DD, worked out in UTC so no time zone moves one. */
+
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MAX_WHEN_DAYS = 93;
+const MAX_HEAT_DAYS = 371;
+
+/** A YYYY-MM-DD that's a real day. */
+export function isDay(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const m = DAY.exec(v);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+const dayMs = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+/** The day `n` days on from `iso`. */
+export const addDays = (iso: string, n: number) => new Date(dayMs(iso) + n * 86400000).toISOString().slice(0, 10);
+/** Days from `a` to `b` (negative when b is earlier). */
+export const daysBetween = (a: string, b: string) => Math.round((dayMs(b) - dayMs(a)) / 86400000);
+/** 0 Sunday to 6 Saturday. */
+export const weekdayOf = (iso: string) => new Date(dayMs(iso)).getUTCDay();
+/** "Fri Dec 4", with the year when it isn't `thisYear`'s. */
+export function dayWords(iso: string, thisYear?: number): string {
+  const d = new Date(dayMs(iso));
+  const y = d.getUTCFullYear();
+  return `${WEEKDAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${thisYear !== undefined && y !== thisYear ? `, ${y}` : ""}`;
+}
+/** "18:30" as "6:30 PM". */
+export function timeWords(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+/** Today on this machine, YYYY-MM-DD. */
+export function today(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const normTime = (t: string) => {
+  const m = TIME.exec(t.trim());
+  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : undefined;
+};
+
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
+/** A number without float noise: 0.1 + 0.2 as 0.3. */
+export const tidyNumber = (n: number) => Math.round(n * 1000) / 1000;
+
+function tallyRow(v: unknown, i: number): TallyRow {
+  if (!isObj(v) || !str(v.name)) throw new Error(`rows[${i}]: needs a name.`);
+  const r = drop({ name: str(v.name)!, label: str(v.label), unit: str(v.unit), value: num(v.value), last: num(v.last), step: num(v.step), min: num(v.min), max: num(v.max), target: num(v.target), group: str(v.group) });
+  if (r.step !== undefined && r.step <= 0) throw new Error(`rows[${i}].step: more than 0.`);
+  if (r.min !== undefined && r.max !== undefined && r.min > r.max) throw new Error(`rows[${i}]: min is over max.`);
+  return r;
+}
+
+function whenMark(v: unknown, i: number): WhenMark {
+  if (!isObj(v) || !isDay(v.date)) throw new Error(`marks[${i}]: needs a date (YYYY-MM-DD).`);
+  const tone = str(v.tone) as WhenMark["tone"];
+  if (tone && !["good", "warn", "busy", "info"].includes(tone)) throw new Error(`marks[${i}].tone: good, warn, busy or info.`);
+  return drop({ date: v.date, label: str(v.label), tone, off: v.off === true || undefined });
+}
+
+function statTile(v: unknown, i: number): StatTile {
+  if (!isObj(v) || !str(v.label)) throw new Error(`tiles[${i}]: needs a label.`);
+  const value = typeof v.value === "number" && Number.isFinite(v.value) ? v.value : str(v.value);
+  if (value === undefined) throw new Error(`tiles[${i}]: needs a value.`);
+  const good = str(v.good);
+  if (good && good !== "up" && good !== "down") throw new Error(`tiles[${i}].good: up or down.`);
+  const spark = Array.isArray(v.spark) ? v.spark.map(num).filter((n): n is number => n !== undefined).slice(-90) : undefined;
+  return drop({ label: str(v.label)!, value, unit: str(v.unit), delta: num(v.delta), good: good as StatTile["good"], sub: str(v.sub), spark: spark && spark.length > 1 ? spark : undefined });
+}
+
+function statBars(v: unknown): StatBars {
+  const o = Array.isArray(v) ? { items: v } : isObj(v) ? v : {};
+  const items = list(o.items, "bars.items", 60).map((x, i) => {
+    const value = isObj(x) ? num(x.value) : undefined;
+    if (!isObj(x) || !str(x.label) || value === undefined) throw new Error(`bars.items[${i}]: needs a label and a value.`);
+    return { label: str(x.label)!, value };
+  });
+  return drop({ title: str(o.title), unit: str(o.unit), target: num(o.target), items });
+}
+
+function statHeatmap(v: unknown): StatHeatmap {
+  if (!isObj(v)) throw new Error("heatmap: needs days.");
+  const days: Record<string, number> = {};
+  const entries = Array.isArray(v.days) ? v.days.map((d) => (isObj(d) ? [d.date, d.value] : [])) : isObj(v.days) ? Object.entries(v.days) : [];
+  for (const [d, n] of entries) if (isDay(d) && num(n) !== undefined) days[d] = num(n)!;
+  const given = Object.keys(days).sort();
+  const from = isDay(v.from) ? v.from : given[0];
+  const to = isDay(v.to) ? v.to : given.at(-1);
+  if (!from || !to) throw new Error("heatmap: needs days with values ({\"2026-11-02\": 1}), or from and to.");
+  if (daysBetween(from, to) < 0) throw new Error("heatmap: from is after to.");
+  if (daysBetween(from, to) >= MAX_HEAT_DAYS) throw new Error(`heatmap: at most ${MAX_HEAT_DAYS} days.`);
+  return drop({ title: str(v.title), unit: str(v.unit), days, from, to, max: num(v.max) });
 }
 
 function field(v: unknown, i: number): FormField {
@@ -181,8 +397,11 @@ export function checkProps(kind: string, props: unknown): Record<string, unknown
       });
       return { groups };
     }
-    case "choice":
-      return drop({ options: list(p.options, "options", MAX_OPTIONS).map((o, i) => drop(option(o, i))), multi: p.multi === true || undefined });
+    case "choice": {
+      const options = list(p.options, "options", MAX_OPTIONS).map((o, i) => drop(option(o, i)));
+      // Every choice ends with an Other that takes words (Ben, Nov 19 and 29 2026), unless other: false.
+      return drop({ options: p.other === false ? options.filter((o) => !o.other) : withOther(options), multi: p.multi === true || undefined, other: p.other === false ? (false as const) : undefined });
+    }
     case "confirm":
       return drop({ yes: str(p.yes), no: str(p.no), danger: p.danger === true || undefined });
     case "form":
@@ -191,9 +410,57 @@ export function checkProps(kind: string, props: unknown): Record<string, unknown
       return {
         questions: list(p.questions, "questions", 4).map((q, i) => {
           if (!isObj(q) || !str(q.question)) throw new Error(`questions[${i}]: needs a question.`);
-          return drop({ question: str(q.question)!, header: str(q.header), options: list(q.options, `questions[${i}].options`, MAX_OPTIONS).map((o, j) => drop(option(o, j, `questions[${i}].options`))), multiSelect: q.multiSelect === true || undefined });
+          // Claude Code's AskUserQuestion always lets the person answer Other in words: here it's an option with its own box.
+          return drop({ question: str(q.question)!, header: str(q.header), options: withOther(list(q.options, `questions[${i}].options`, MAX_OPTIONS).map((o, j) => drop(option(o, j, `questions[${i}].options`)))), multiSelect: q.multiSelect === true || undefined });
         }),
       };
+    case "tally": {
+      const rows = list(p.rows, "rows", MAX_TALLY).map(tallyRow);
+      const names = new Set<string>();
+      for (const r of rows) {
+        if (names.has(r.name)) throw new Error(`rows: two are named ${r.name}.`);
+        names.add(r.name);
+      }
+      return drop({ rows, submit: str(p.submit) });
+    }
+    case "when": {
+      if (p.from !== undefined && !isDay(p.from)) throw new Error("from: a day, YYYY-MM-DD.");
+      if (p.to !== undefined && !isDay(p.to)) throw new Error("to: a day, YYYY-MM-DD.");
+      if (isDay(p.from) && isDay(p.to)) {
+        const span = daysBetween(p.from, p.to);
+        if (span < 0) throw new Error("to is before from.");
+        if (span >= MAX_WHEN_DAYS) throw new Error(`from to to: at most ${MAX_WHEN_DAYS} days.`);
+      }
+      const days = Array.isArray(p.days) ? [...new Set(p.days.filter((d): d is number => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6))].sort() : undefined;
+      if (Array.isArray(p.days) && !days?.length) throw new Error("days: weekdays 0 (Sunday) to 6 (Saturday).");
+      const times = Array.isArray(p.times)
+        ? p.times.map((t, i) => {
+            const hhmm = typeof t === "string" ? normTime(t) : undefined;
+            if (!hhmm) throw new Error(`times[${i}]: HH:MM, in 24 hours.`);
+            return hhmm;
+          })
+        : undefined;
+      if (times && (!times.length || times.length > 16)) throw new Error("times: 1 to 16 of them.");
+      const value = Array.isArray(p.value) ? p.value.filter(isDay) : isDay(p.value) ? p.value : undefined;
+      return drop({
+        from: isDay(p.from) ? p.from : undefined,
+        to: isDay(p.to) ? p.to : undefined,
+        days: days && days.length < 7 ? days : undefined,
+        marks: p.marks === undefined ? undefined : list(p.marks, "marks", 120).map(whenMark),
+        times: times ? [...new Set(times)] : undefined,
+        value: Array.isArray(value) && !value.length ? undefined : value,
+        multi: p.multi === true || undefined,
+        weekStart: p.weekStart === 1 ? (1 as const) : undefined,
+        submit: str(p.submit),
+      });
+    }
+    case "stats": {
+      const tiles = p.tiles === undefined ? undefined : list(p.tiles, "tiles", 8).map(statTile);
+      const bars = p.bars === undefined ? undefined : statBars(p.bars);
+      const heatmap = p.heatmap === undefined ? undefined : statHeatmap(p.heatmap);
+      if (!tiles && !bars && !heatmap) throw new Error("stats: give tiles, bars or a heatmap.");
+      return drop({ tiles, bars, heatmap, note: str(p.note) });
+    }
     default:
       return p;
   }
@@ -203,10 +470,10 @@ export function checkProps(kind: string, props: unknown): Record<string, unknown
 export function checkSpec(input: unknown): BlockSpec {
   if (!isObj(input)) throw new Error("A block needs a kind.");
   const kind = str(input.kind);
-  if (!kind) throw new Error("A block needs a kind: pick, choice, confirm or form, or an app page's ui:// address with its app.");
+  if (!kind) throw new Error("A block needs a kind: pick, choice, confirm, form, tally, when or stats, or an app page's ui:// address with its app.");
   const app = str(input.app);
   if (kind.startsWith("ui://") && !app) throw new Error(`${kind}: say which app (MCP server) serves it.`);
-  if (!kind.startsWith("ui://") && !/^[a-z][\w.-]*$/i.test(kind)) throw new Error(`${kind}: not a kind. Use pick, choice, confirm or form, or an app page's ui:// address.`);
+  if (!kind.startsWith("ui://") && !/^[a-z][\w.-]*$/i.test(kind)) throw new Error(`${kind}: not a kind. Use pick, choice, confirm, form, tally, when or stats, or an app page's ui:// address.`);
   return drop({ kind, title: str(input.title), body: str(input.body), props: checkProps(kind, input.props), app });
 }
 
@@ -218,6 +485,19 @@ export function pickWords(images: readonly PickImage[], at: number): string {
   const alt = p.alt?.trim();
   const ref = /^data:/i.test(p.ref) ? "" : ` (${p.ref})`;
   return `Picked ${at + 1} of ${images.length}${alt ? `: ${alt}` : ""}${ref}`;
+}
+
+/** A number with its unit: "185 lb", "8". */
+export const withUnit = (n: number | string, unit?: string) => (unit ? `${n} ${unit}` : String(n));
+/** The change from last time: "+5", "-2.5", "±0". */
+export const signed = (n: number) => (n > 0 ? `+${tidyNumber(n)}` : n < 0 ? `-${tidyNumber(-n)}` : "±0");
+
+/** A tally row logged, in words: "Set 1 · Weight: 185 lb (+5 from 180)", "Drinks: 2 of 10". */
+export function tallyWords(r: TallyRow, n: number): string {
+  const label = `${r.group ? `${r.group} · ` : ""}${r.label ?? r.name}`;
+  const of = r.target !== undefined ? ` of ${withUnit(r.target, r.unit)}` : "";
+  const was = r.last !== undefined && r.last !== n ? ` (${signed(n - r.last)} from ${r.last})` : "";
+  return `${label}: ${r.target !== undefined ? n : withUnit(n, r.unit)}${of}${was}`;
 }
 
 const quote = (s: string) => `"${s}"`;
@@ -266,11 +546,24 @@ export function answerFor(spec: BlockSpec, raw: RawAnswer): BlockAnswer {
       return { value: pick, said: pickWords(images, pick.index) };
     }
     case "choice": {
-      const labels = ((p.options as ChoiceOption[] | undefined) ?? []).map((o) => o.label);
-      const picked = (Array.isArray(v) ? v : [v]).map((x) => (typeof x === "number" ? labels[x] : x));
-      for (const x of picked) if (typeof x !== "string" || !labels.includes(x)) throw new Error(`${shown(x)} isn't one of the options.`);
+      const options = (p.options as ChoiceOption[] | undefined) ?? [];
+      const labels = options.map((o) => o.label);
+      const other = options.some((o) => o.other);
+      // Other's words come as { other: "…" } (or already "Other: …"); an Other picked without words is refused.
+      const picked = (Array.isArray(v) ? v : [v]).map((x) => {
+        const label = typeof x === "number" ? labels[x] : x;
+        if (isObj(label) && typeof label.other === "string") {
+          if (!other) throw new Error("This choice has no Other.");
+          if (!label.other.trim()) throw new Error("Say what Other is.");
+          return otherWords(label.other);
+        }
+        if (typeof label === "string" && other && /^other:\s*\S/i.test(label)) return otherWords(label.replace(/^other:\s*/i, ""));
+        if (typeof label === "string" && options.find((o) => o.label === label)?.other) throw new Error("Say what Other is.");
+        if (typeof label !== "string" || !labels.includes(label)) throw new Error(`${shown(label)} isn't one of the options.`);
+        return label;
+      });
       if (!picked.length) throw new Error("Choose at least one.");
-      return p.multi ? { value: picked, said: `Chose ${picked.map((x) => quote(x as string)).join(", ")}` } : { value: picked[0], said: `Chose ${quote(picked[0] as string)}` };
+      return p.multi ? { value: picked, said: `Chose ${picked.map((x) => quote(x)).join(", ")}` } : { value: picked[0], said: `Chose ${quote(picked[0])}` };
     }
     case "confirm": {
       if (typeof v !== "boolean") throw new Error("A confirm is answered true or false.");
@@ -291,6 +584,9 @@ export function answerFor(spec: BlockSpec, raw: RawAnswer): BlockAnswer {
           if (!Number.isFinite(n)) throw new Error(`${f.label ?? f.name} has to be a number.`);
           out[f.name] = n;
         } else if (f.type === "checkbox") out[f.name] = x === true;
+        else if (f.type === "select" && f.options?.some(isOther) && /^other:\s*\S/i.test(String(x))) out[f.name] = otherWords(String(x).replace(/^other:\s*/i, ""));
+        else if (f.type === "select" && isObj(x) && typeof x.other === "string" && x.other.trim() && f.options?.some(isOther)) out[f.name] = otherWords(x.other);
+        else if (f.type === "select" && isOther(String(x)) && f.options?.includes(String(x))) throw new Error(`${f.label ?? f.name}: say what Other is.`);
         else if (f.type === "select" && !f.options?.includes(String(x))) throw new Error(`${f.label ?? f.name}: ${shown(x)} isn't one of its choices.`);
         else out[f.name] = String(x);
       }
@@ -309,6 +605,47 @@ export function answerFor(spec: BlockSpec, raw: RawAnswer): BlockAnswer {
       if (!Object.keys(out).length) throw new Error("Answer at least one question.");
       return { value: out, said: questionWords(out) };
     }
+    case "tally": {
+      if (!isObj(v)) throw new Error("A tally is answered with its rows' numbers by name.");
+      const rows = (p.rows as TallyRow[] | undefined) ?? [];
+      const out: Record<string, number> = {};
+      const said: string[] = [];
+      for (const r of rows) {
+        if (v[r.name] === undefined || v[r.name] === null || v[r.name] === "") continue;
+        const n = num(v[r.name]);
+        const label = r.label ?? r.name;
+        if (n === undefined) throw new Error(`${label} has to be a number.`);
+        if (r.min !== undefined && n < r.min) throw new Error(`${label}: at least ${r.min}.`);
+        if (r.max !== undefined && n > r.max) throw new Error(`${label}: at most ${r.max}.`);
+        out[r.name] = tidyNumber(n);
+        said.push(tallyWords(r, out[r.name]));
+      }
+      if (!said.length) throw new Error("Log at least one number.");
+      return { value: out, said: said.join("; ") };
+    }
+    case "when": {
+      const w = p as WhenProps;
+      const one = (x: unknown) => {
+        const date = typeof x === "string" ? x : isObj(x) ? x.date : undefined;
+        const time = isObj(x) && typeof x.time === "string" ? normTime(x.time) : undefined;
+        if (!isDay(date)) throw new Error(`${shown(x)}: a day is YYYY-MM-DD.`);
+        if (w.from && daysBetween(w.from, date) < 0) throw new Error(`${dayWords(date)} is before the first day.`);
+        if (w.to && daysBetween(date, w.to) < 0) throw new Error(`${dayWords(date)} is after the last day.`);
+        if (w.days && !w.days.includes(weekdayOf(date))) throw new Error(`${dayWords(date)} isn't one of the days that can be picked.`);
+        if (w.marks?.some((m) => m.date === date && m.off)) throw new Error(`${dayWords(date)} can't be picked.`);
+        if (w.times && !time) throw new Error(`${dayWords(date)}: pick a time too.`);
+        if (time && w.times && !w.times.includes(time)) throw new Error(`${timeWords(time)} isn't one of the times.`);
+        return time ? { date, time } : date;
+      };
+      const all = (Array.isArray(v) ? v : [v]).map(one);
+      if (!all.length) throw new Error("Pick a day.");
+      const words = (x: string | { date: string; time: string }) => (typeof x === "string" ? dayWords(x) : `${dayWords(x.date)} at ${timeWords(x.time)}`);
+      if (!w.multi) return { value: all[0], said: `Chose ${words(all[0])}` };
+      const sorted = [...all].sort((a, b) => (typeof a === "string" ? a : a.date + a.time).localeCompare(typeof b === "string" ? b : b.date + b.time));
+      return { value: sorted, said: `Chose ${sorted.length === 1 ? "1 day" : `${sorted.length} days`}: ${sorted.map(words).join(", ")}` };
+    }
+    case "stats":
+      throw new Error("Stats are only to look at: there's nothing to answer.");
     default:
       // A registered kind or an app page: its value as it sent it, and words it gave or else the value.
       return { value: v, ...(text ? { text } : {}), said: text || (typeof v === "string" ? v : `Answered: ${JSON.stringify(v)}`) };

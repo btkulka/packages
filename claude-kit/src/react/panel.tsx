@@ -1,11 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatsState, ChatState } from "../types.js";
-import { chatWord, modelName } from "../words.js";
+import { chatsSignal, chatWord, folderName, modelName, runningJobs } from "../words.js";
 import { useClaude, useStore, useTransport, useUi, type ClaudeUi, type Where } from "./context.js";
 import { ChatStrip, ChatView, forgetClosed, NameField, renameChat, useRenaming } from "./chat.js";
 import { MenuButton } from "./menu.js";
 import { PastChats } from "./past.js";
-import { ClaudeMark, HistoryIcon, MoreIcon, PlusIcon, XIcon, type MenuItem } from "./primitives.js";
+import { ChevronDown, ClaudeMark, HistoryIcon, MoreIcon, PlusIcon, XIcon, type MenuItem } from "./primitives.js";
 import type { ClaudeTransport } from "../types.js";
 import type { ClaudeStore } from "../client/index.js";
 
@@ -77,6 +77,12 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
   const list = useClaude((s) => s.chats);
   const past = useClaude((s) => s.past);
   const named = useRenaming();
+  // On a phone the chats are a list, in the chat's place, instead of a strip of chips: the header's name opens it.
+  const [picking, setPicking] = useState(false);
+  const pick = (on: boolean) => {
+    if (on) store.setPast(false);
+    setPicking(on);
+  };
 
   // Chats drawn elsewhere aren't the panel's: it shows another one, or a new one once every chat is elsewhere.
   const free = list?.chats.filter((c) => !hidden.includes(c.id)) ?? [];
@@ -97,6 +103,8 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
     shownId.current = list?.current;
     store.setPast(false);
   }, [list?.current]);
+  // Past chats opened (the chat's Pick up a past chat, ⋯) leaves the list.
+  useEffect(() => void (past && setPicking(false)), [past]);
 
   if (!list || !chat)
     return (
@@ -105,22 +113,41 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
       </div>
     );
   const word = chatWord(chat);
+  // On a phone: whether another chat is working or waiting, a dot by the name that opens the list.
+  const others = ui.phone ? chatsSignal({ ...list, chats: free.filter((c) => c.id !== chat.id) }) : undefined;
 
   return (
     <div className={["ck-root ck-panel", className].filter(Boolean).join(" ")} role="region" aria-label={ui.title}>
       <header className="ck-head">
         {mark ?? <ClaudeMark size={22} />}
-        <span className="ck-col ck-grow">
-          <span className="ck-headline">{past ? "Past chats" : ui.title}</span>
-          {past ? (
-            <span className="ck-caption ck-ink3 ck-where">Pick one back up where it left off</span>
-          ) : (
-            <span className="ck-caption ck-ink3 ck-where" title={ui.showPath(chat.folder)}>
-              {ui.showPath(chat.folder)} · {modelName(chat, list.models)}
+        {!ui.phone ? (
+          <span className="ck-col ck-grow">
+            <span className="ck-headline">{past ? "Past chats" : ui.title}</span>
+            {past ? (
+              <span className="ck-caption ck-ink3 ck-where">Pick one back up where it left off</span>
+            ) : (
+              <span className="ck-caption ck-ink3 ck-where" title={ui.showPath(chat.folder)}>
+                {ui.showPath(chat.folder)} · {modelName(chat, list.models)}
+              </span>
+            )}
+          </span>
+        ) : named === chat.id ? (
+          <span className="ck-col ck-grow">
+            <NameField chat={chat} className="ck-headline" />
+          </span>
+        ) : (
+          <button type="button" className="ck-col ck-grow ck-headpick" aria-expanded={picking} aria-label={picking ? "Back to the chat" : `${chat.title}: switch chats`} onClick={() => pick(!picking)}>
+            <span className="ck-headline ck-headname">
+              <span className="ck-where">{picking ? "Chats" : past ? "Past chats" : chat.title}</span>
+              <ChevronDown />
+              {others && !picking && <span className={`ck-chatdot is-${others}`} />}
             </span>
-          )}
-        </span>
-        {!past && <span className={`ck-sig ${word.cls}`}>{word.label}</span>}
+            <span className="ck-caption ck-ink3 ck-where">
+              {picking ? `${free.length} open` : past ? "Pick one back up where it left off" : `${ui.showPath(chat.folder)} · ${modelName(chat, list.models)}`}
+            </span>
+          </button>
+        )}
+        {!past && !picking && <span className={`ck-sig ${word.cls}`}>{word.label}</span>}
         {list.limits?.past !== false && (
           <Tooltip label="Past chats" sub={past ? "Back to the chat" : "Pick up an earlier conversation"}>
             <button type="button" className="ck-iconbtn" aria-label="Past chats" aria-pressed={past} onClick={() => store.setPast(!past)}>
@@ -129,7 +156,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
           </Tooltip>
         )}
         <Tooltip label="New chat" sub="Beside this one">
-          <button type="button" className="ck-iconbtn" aria-label="New chat" onClick={() => (store.setPast(false), void t.newChat())}>
+          <button type="button" className="ck-iconbtn" aria-label="New chat" onClick={() => (store.setPast(false), setPicking(false), void t.newChat())}>
             <PlusIcon />
           </button>
         </Tooltip>
@@ -146,6 +173,14 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
 
       {past ? (
         <PastChats />
+      ) : ui.phone ? (
+        <>
+          {picking && <ChatList chats={free} current={chat.id} onDone={() => setPicking(false)} />}
+          {/* The chat stays drawn under the list, so coming back finds it as it was left (scrolled up to read, say). */}
+          <div className="ck-stage" hidden={picking}>
+            <ChatView key={chat.id} chat={chat} where="panel" onHide={onHide} />
+          </div>
+        </>
       ) : (
         <>
           {/* One chat has no chips, except while it's being named (⋯ › Rename chat). */}
@@ -153,6 +188,64 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
           <ChatView key={chat.id} chat={chat} where="panel" onHide={onHide} />
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * The chats on a phone, in the chat's place (the header's name opens it): New chat and Past chats, then a row
+ * each, saying what it's doing, where and on what, the one showing marked. A row's × closes that chat; its
+ * conversation stays in Claude Code for Past chats.
+ */
+function ChatList({ chats, current, onDone }: { chats: ChatState[]; current: string; onDone: () => void }) {
+  const t = useTransport();
+  const ui = useUi();
+  const store = useStore();
+  const models = useClaude((s) => s.chats?.models) ?? [];
+  const limits = useClaude((s) => s.chats?.limits);
+  const fail = (e: unknown) => ui.toast(ui.errorText(e));
+  return (
+    <div className="ck-chatlist">
+      <div className="ck-row ck-gap ck-chatlist__top">
+        <button type="button" className="ck-chip" onClick={() => (onDone(), void t.newChat().catch(fail))}>
+          <PlusIcon size={14} />
+          New chat
+        </button>
+        {limits?.past !== false && (
+          <button type="button" className="ck-chip" onClick={() => store.setPast(true)}>
+            <HistoryIcon size={13} />
+            Past chats
+          </button>
+        )}
+      </div>
+      <div className="ck-chatlist__rows" role="list" aria-label="Open chats">
+        {chats.map((c) => {
+          const on = c.id === current;
+          const dot = c.asks.length || c.status === "error" ? "alert" : c.status === "working" || runningJobs(c) ? "working" : "";
+          return (
+            <div key={c.id} role="listitem" className={`ck-chatrow${on ? " is-on" : ""}`}>
+              <button
+                type="button"
+                className="ck-li ck-chatrow__open"
+                aria-current={on || undefined}
+                onClick={() => {
+                  onDone();
+                  if (!on) void t.select(c.id).catch(fail);
+                }}
+              >
+                <span className={`ck-chatdot${dot ? ` is-${dot}` : ""}`} />
+                <span className="ck-col ck-grow">
+                  <span className="ck-pasttitle">{c.title}</span>
+                  <span className="ck-caption ck-ink3 ck-where">{[chatWord(c).label, folderName(c.folder), modelName(c, models)].join(" · ")}</span>
+                </span>
+              </button>
+              <button type="button" className="ck-iconbtn ck-chatrow__x" aria-label={`Close ${c.title}`} onClick={() => void t.close(c.id).catch(fail)}>
+                <XIcon size={12} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

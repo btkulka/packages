@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { answerFor, checkSpec, expiredOutcome, outcomeOf, outcomeText, settled, shownOutcome, withPolicy, type BlockOutcome, type BlockSpec, type ChatBlock, type PageCsp } from "@btkulka/chat-blocks";
+import { answerFor, checkSpec, expiredOutcome, isDisplayKind, outcomeOf, outcomeText, settled, shownOutcome, withPolicy, type BlockOutcome, type BlockSpec, type ChatBlock, type PageCsp } from "@btkulka/chat-blocks";
 import { diffItems } from "../patch.js";
 import type {
   AppPage,
@@ -38,6 +38,7 @@ import { ASK_TOOL, BLOCK_SERVER, BLOCK_TOOL, BLOCK_TOOL_DESCRIPTION, BLOCK_TOOL_
 import { contextWrapper, detailOf, firstLine, fromWrapper, MAX_ITEMS, rowMaker } from "./items.js";
 import { toolLabel } from "../words.js";
 import type { AgentSdk, CanUseToolLike, PermissionResultLike, QueryLike, Said, SdkMessage, SdkUserMessage, SlashCommandLike, ToolResultLike } from "./sdk.js";
+import { nextCron } from "./cron.js";
 import { openTerminal } from "./terminal.js";
 import { transcriptTail } from "./transcript.js";
 
@@ -60,7 +61,7 @@ const TAIL_ENTRIES = 900;
 const IMAGES_NOTE =
   "This chat shows images: ones the person attaches come with their message, and to show them one, put it in your reply as markdown, ![what it is](a path or an https address), on a line of its own; they can open it large or save it.";
 
-const BLOCKS_NOTE = `To have the person pick an image (one carousel, or a group of carousels picked together), choose between options, confirm, or fill in a few fields, call ${BLOCK_TOOL_NAME} instead of asking in words and ending your turn: the chat draws it, and their answer comes back as the tool's result.`;
+const BLOCKS_NOTE = `To have the person pick an image (one carousel, or a group of carousels picked together), choose between options, confirm, fill in a few fields, log numbers (tally) or pick a day (when), call ${BLOCK_TOOL_NAME} instead of asking in words and ending your turn: the chat draws it, and their answer comes back as the tool's result. To show figures (streaks, trends, a review), use its stats kind instead of a table.`;
 
 type Value<T> = T | (() => T);
 const val = <T>(v: Value<T>): T => (typeof v === "function" ? (v as () => T)() : v);
@@ -107,6 +108,12 @@ export interface ChatHostOptions {
   contextTag?: string;
   /** The tag the line saying where a message was sent from travels in, ahead of its words (send's `from`): "sent-from". */
   fromTag?: string;
+  /**
+   * The app's own context for a message, from its words: it goes to Claude ahead of them, out of sight, in the
+   * context tag. Benhäus says which apps the message tags with @ (the screens' `ui.mentions`) and to load them.
+   * Undefined or "": nothing added.
+   */
+  augment?: (text: string, chat: ChatState) => string | undefined;
   /** Past chats: only the app's folder's conversations ("folder", the default) or every one on the machine ("all"). */
   pastChats?: "folder" | "all" | "none";
   /**
@@ -207,6 +214,19 @@ function menuCommands(list: SlashCommandLike[], terminalOnly: ReadonlySet<string
 
 /** How long a background job that ended stays shown, saying how it went. */
 const JOB_LINGER_MS = 8_000;
+/** A job's kind when it's one of the session's crons (a wakeup, a recurring task): scheduled, not running. */
+export const SCHEDULED = "scheduled";
+const MAX_JOB_PATHS = 12;
+
+/** Absolute paths in some text (a prompt, a command): Windows' (D:\\x, D:/x) and POSIX ones under a home or a usual root, with forward slashes. */
+export function pathsIn(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?<![\w/])([A-Za-z]:[\\/][^\s"'`<>|*?,;()\[\]]*|\/(?:Users|home|opt|srv|var|tmp|mnt|Volumes)\/[^\s"'`<>|*?,;()\[\]]+)/g)) {
+    const p = m[1].replace(/\\/g, "/").replace(/[.:]+$/, "");
+    if (p.length > 3) out.push(p);
+  }
+  return out;
+}
 
 /** A block waiting for its answer: `finish` ends the call waiting on it. */
 type PendingBlock = { block: ChatBlock; finish: (o: BlockOutcome) => void; timer?: ReturnType<typeof setTimeout> };
@@ -254,6 +274,10 @@ type Chat = {
   cutOff?: number;
   /** The turn it's on was picked up after a restart; cut off again, it isn't picked up a second time. */
   turnResumed: boolean;
+  /** The folders each background job works in (from its prompt and its own tool calls), by task id. */
+  jobPaths: Map<string, string[]>;
+  /** Which job a tool call started (task_started's tool_use_id), so a subagent's own calls say where it works. */
+  jobOf: Map<string, string>;
 };
 
 export class ChatHost {
@@ -474,6 +498,8 @@ export class ChatHost {
       stream: "",
       streamSent: 0,
       stderr: [],
+      jobPaths: new Map(),
+      jobOf: new Map(),
       idleSince: Date.now(),
       seenAt: 0,
       sent: [],
@@ -578,6 +604,7 @@ export class ChatHost {
           this.save();
         } else if (m.subtype === "commands_changed" && Array.isArray(m.commands)) c.commands = m.commands;
         else if (m.subtype === "background_tasks_changed" && Array.isArray(m.tasks)) this.jobsNow(c, m.tasks);
+        else if (m.subtype === "task_started") this.jobStarted(c, m);
         else if (m.subtype === "task_progress") this.jobProgress(c, m);
         else if (m.subtype === "task_notification") this.jobEnded(c, m.task_id, m.status, m.summary); else if (m.subtype === "status") this.set(c, { activity: m.status === "compacting" ? "Compacting the conversation" : undefined, ...(m.permissionMode ? { mode: m.permissionMode } : {}) });
         else if (m.subtype === "compact_boundary") this.note(c, "Earlier messages were compacted to make room.");
@@ -599,7 +626,7 @@ export class ChatHost {
         return;
       }
       case "assistant": {
-        if (m.parent_tool_use_id) return;
+        if (m.parent_tool_use_id) return this.jobWorks(c, m.parent_tool_use_id, m.message?.content);
         const items = this.rows.assistantItems(m.uuid, m.message?.content, "running");
         if (items.some((i) => i.kind === "claude")) this.setStream(c, "", true);
         // Web search's results come in the same message as its call.
@@ -710,7 +737,7 @@ export class ChatHost {
     const said = x._meta?.["claudecode/toolUseId"];
     const id = (typeof said === "string" && said) || this.unclaimed(c) || this.nextId();
     // Put up to look at: on its row as shown, and the call goes on at once.
-    if (args.wait === false) {
+    if (args.wait === false || isDisplayKind(spec.kind)) {
       const block: ChatBlock = { ...spec, id, state: "shown" };
       this.set(c, { items: c.state.items.map((i) => (i.kind === "tool" && i.id === id ? { ...i, block } : i)) });
       return { content: [{ type: "text", text: outcomeText(shownOutcome) }] };
@@ -847,6 +874,7 @@ export class ChatHost {
           allowDangerouslySkipPermissions: this.allows("bypassPermissions"),
           includePartialMessages: true,
           canUseTool: this.canUseTool(c),
+          hooks: this.hooks(c, extra),
           // With blocks, AskUserQuestion's questions are a block (canUseTool) and await_feedback needs no asking; without, its questions come as plain text.
           disallowedTools: [...new Set([...((extra.disallowedTools as string[] | undefined) ?? []), ...(blocks ? [] : [ASK_TOOL])])],
           ...(blocks ? { allowedTools: [...new Set([...((extra.allowedTools as string[] | undefined) ?? []), BLOCK_TOOL_NAME])] } : {}),
@@ -914,20 +942,83 @@ export class ChatHost {
 
   /** Claude Code's whole set of live background tasks (it sends it whenever one starts or ends): the chat's jobs, the ones that just ended kept a moment. */
   private jobsNow(c: Chat, tasks: Array<Record<string, unknown>>) {
-    const was = new Map((c.state.jobs ?? []).map((j) => [j.id, j]));
+    const scheduled = (c.state.jobs ?? []).filter((j) => j.kind === SCHEDULED);
+    const was = new Map((c.state.jobs ?? []).filter((j) => j.kind !== SCHEDULED).map((j) => [j.id, j]));
     const live = tasks
       .filter((t) => typeof t.task_id === "string" && !t.ambient)
       .map((t): ChatJob => {
         const id = t.task_id as string;
         const old = was.get(id);
         const agent = typeof t.subagent_type === "string" ? t.subagent_type : old?.agent;
-        return { id, kind: String(t.task_type ?? "task"), ...(agent ? { agent } : {}), title: String(t.description || old?.title || "A background job"), ...(old?.line ? { line: old.line } : {}), since: old?.since ?? Date.now() };
+        const paths = c.jobPaths.get(id) ?? old?.paths;
+        return { id, kind: String(t.task_type ?? "task"), ...(agent ? { agent } : {}), title: String(t.description || old?.title || "A background job"), ...(old?.line ? { line: old.line } : {}), ...(paths?.length ? { paths } : {}), since: old?.since ?? Date.now() };
       });
     const ids = new Set(live.map((j) => j.id));
     // Gone from the set before its notification came (or without one): ended, which the notification then says how.
     const gone = [...was.values()].filter((j) => !ids.has(j.id)).map((j) => (j.ended ? j : (this.dropJobLater(c, j.id), { ...j, ended: "completed" as const })));
     if (!live.length && !gone.length && !was.size) return;
-    this.set(c, { jobs: [...live, ...gone] });
+    this.set(c, { jobs: [...live, ...gone, ...scheduled] });
+  }
+
+  /** A job began (task_started): the folders its prompt names, and the tool call that started it. */
+  private jobStarted(c: Chat, m: SdkMessage) {
+    if (typeof m.task_id !== "string") return;
+    if (typeof m.tool_use_id === "string") c.jobOf.set(m.tool_use_id, m.task_id);
+    this.jobFound(c, m.task_id, pathsIn(`${m.prompt ?? ""}\n${m.description ?? ""}`));
+  }
+
+  /** A subagent's own message: the folders its tool calls work in go to the job that runs it. */
+  private jobWorks(c: Chat, parent: string, content: unknown) {
+    const id = c.jobOf.get(parent);
+    if (!id || !Array.isArray(content)) return;
+    const found: string[] = [];
+    for (const b of content as Array<{ type?: string; input?: Record<string, unknown> }>) {
+      if (b?.type !== "tool_use" || !b.input) continue;
+      for (const k of ["file_path", "path", "notebook_path", "cwd"]) if (typeof b.input[k] === "string") found.push(...pathsIn(b.input[k] as string));
+      if (typeof b.input.command === "string") found.push(...pathsIn(b.input.command));
+    }
+    this.jobFound(c, id, found);
+  }
+
+  /** Folders a job works in, added to what it had (first found first, at most a dozen). */
+  private jobFound(c: Chat, id: string, found: string[]) {
+    if (!found.length) return;
+    const had = c.jobPaths.get(id) ?? [];
+    const paths = [...new Set([...had, ...found])].slice(0, MAX_JOB_PATHS);
+    if (paths.length === had.length) return;
+    c.jobPaths.set(id, paths);
+    const jobs = c.state.jobs ?? [];
+    if (jobs.some((j) => j.id === id)) this.set(c, { jobs: jobs.map((j) => (j.id === id ? { ...j, paths } : j)) });
+  }
+
+  /**
+   * The session's crons (CronCreate, ScheduleWakeup, /loop), as its Stop hook lists them at the end of each turn:
+   * scheduled jobs that aren't running, each with the next time it fires. The session is kept while one waits.
+   */
+  private scheduledNow(c: Chat, crons: unknown) {
+    if (!Array.isArray(crons)) return;
+    const now = Date.now();
+    const next: ChatJob[] = crons
+      .filter((x): x is { id: string; schedule: string; recurring?: boolean; prompt?: string } => typeof x?.id === "string" && typeof x?.schedule === "string")
+      .map((x) => {
+        const at = nextCron(x.schedule, now - 60_000);
+        const title = (x.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || (x.recurring ? "A recurring task" : "A wakeup");
+        return { id: x.id, kind: SCHEDULED, title, since: now, schedule: x.schedule, ...(x.recurring ? { recurring: true } : {}), ...(at !== undefined ? { at } : {}) };
+      });
+    const was = (c.state.jobs ?? []).filter((j) => j.kind === SCHEDULED);
+    const same = (a: ChatJob[]) => JSON.stringify(a.map((j) => [j.id, j.title, j.schedule, j.recurring, j.at]));
+    if (same(was) === same(next)) return;
+    this.set(c, { jobs: [...(c.state.jobs ?? []).filter((j) => j.kind !== SCHEDULED), ...next] });
+  }
+
+  /** The Stop hook that tells the host the session's crons, after any Stop hooks of the app's own. */
+  private hooks(c: Chat, extra: Record<string, unknown>) {
+    const theirs = (extra.hooks ?? {}) as Record<string, unknown[]>;
+    const stop = async (input: { session_crons?: unknown }) => {
+      this.scheduledNow(c, input?.session_crons ?? []);
+      return {};
+    };
+    return { ...theirs, Stop: [...(theirs.Stop ?? []), { hooks: [stop] }] };
   }
 
   /** A job's progress: an agent's summary, or the tool it's on. */
@@ -1015,7 +1106,9 @@ export class ChatHost {
     this.notify(c);
     // The files go to Claude as a list of paths after the words (it reads them with its tools); the screens show them as chips. Where it was sent from goes first, on a line of its own.
     from = from?.trim() || undefined;
-    const words = this.context.wrap(this.from.wrap([t, FileStore.trailer(files)].filter(Boolean).join("\n\n"), from), c.context);
+    // A chat's page context (its first message only) and the app's for these words (augment) travel as one block, so the transcript's read back strips both.
+    const context = [c.context, t && this.opts.augment?.(t, this.stateOf(c))?.trim()].filter(Boolean).join("\n\n");
+    const words = this.context.wrap(this.from.wrap([t, FileStore.trailer(files)].filter(Boolean).join("\n\n"), from), context);
     const sent: Said = images.length
       ? [
           ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type as MediaType, data: i.data } })),

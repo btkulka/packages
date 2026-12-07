@@ -214,6 +214,20 @@ export const MoreIcon = () => (
   </svg>
 );
 
+/** An arrow up: Send, on a phone's round button. */
+export const SendIcon = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+);
+
+/** A rounded square: Stop, on a phone's round button. */
+export const StopIcon = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="5" y="5" width="14" height="14" rx="3" />
+  </svg>
+);
+
 export const ChevronDown = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M6 9.5l6 6 6-6" />
@@ -237,6 +251,21 @@ export const ImageIcon = ({ size = 16 }: { size?: number }) => (
     <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
     <circle cx="9" cy="10" r="1.6" />
     <path d="M20.5 15.5l-4.5-4.5-8.5 8.5" />
+  </svg>
+);
+
+/** A page with its corner turned: a file (the Read row). */
+export const FileIcon = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3.5V8h4.5" />
+  </svg>
+);
+
+/** A four-point sparkle: a skill (the Skill row). */
+export const SkillIcon = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3.5l2.2 6.3 6.3 2.2-6.3 2.2-2.2 6.3-2.2-6.3L3.5 12l6.3-2.2z" />
   </svg>
 );
 

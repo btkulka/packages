@@ -36,4 +36,4 @@ export type {
   ThumbSize,
 } from "./types.js";
 export { applyChat, applyChats, applyStream, diffItems } from "./patch.js";
-export { MODES, chatWord, chatsWord, chatsSignal, modelName, toolLabel, needsSignIn, showPath, folderName, relTime } from "./words.js";
+export { MODES, chatWord, chatsWord, chatsSignal, modelName, toolLabel, needsSignIn, showPath, folderName, relTime, isScheduled, runningJobs, nextScheduled, whenWord } from "./words.js";

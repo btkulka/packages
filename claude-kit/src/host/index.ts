@@ -2,7 +2,8 @@
 // Electron main process or a server). One ChatHost per app; hand it to a
 // transport (../electron/main or ../http) and the screens follow it.
 
-export { ChatHost, type ChatHostOptions, type ChatNotice } from "./host.js";
+export { ChatHost, SCHEDULED, pathsIn, type ChatHostOptions, type ChatNotice } from "./host.js";
+export { nextCron } from "./cron.js";
 export { ImageStore, SENDABLE, MAX_SEND_BYTES, type ImageBytes, type ImageTools } from "./images.js";
 export { FileStore, MAX_UPLOAD_BYTES, sizeWord } from "./files.js";
 export { transcriptTail, transcriptPath, type TranscriptEntry } from "./transcript.js";
