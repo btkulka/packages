@@ -1,0 +1,47 @@
+{
+  "name": "@btkulka/blender-kit",
+  "version": "0.1.0",
+  "description": "Blender, headless, for Ben's apps: find the Blender to use (an env override, else the newest working install, skipping ones that can't start), run a Python script in it with result lines parsed, timeouts and an AbortSignal, and bundled operations for Meshy models: a look sheet (six views and a contact sheet), a web copy (decimated, optionally re-baked), an isometric sprite render with its anchor, a spinning part split into its own node, a hand tool laid out for a grip; plus merging Meshy animation GLBs into a rigged GLB by bone name (no Blender). Node-only; the blender-kit CLI.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "blender-kit"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "bin": {
+    "blender-kit": "./dist/esm/cli/blender-kit.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "py",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "embed": "node scripts/embed-py.mjs",
+    "build": "node scripts/embed-py.mjs && tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "node scripts/embed-py.mjs && tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}
