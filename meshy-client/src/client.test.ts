@@ -146,3 +146,17 @@ test("list and delete", async () => {
   assert.equal(f.calls[1]!.method, "DELETE");
   assert.equal(f.calls[1]!.path, "/openapi/v1/image-to-3d/a");
 });
+
+test("multiImageTo3d posts to multi-image-to-3d with image_urls, and waits there; imageTo3d refuses views", async () => {
+  const m = fakeMeshy();
+  const c = testClient(m.fetch);
+  const id = await c.multiImageTo3d.create({ image: "https://example.com/front.png", views: ["https://example.com/back.png"] });
+  const post = m.posts()[0]!;
+  assert.equal(post.path, "/openapi/v1/multi-image-to-3d");
+  assert.deepEqual((post.body as { image_urls: string[] }).image_urls, ["https://example.com/front.png", "https://example.com/back.png"]);
+  assert.equal((await c.multiImageTo3d.wait(id, { intervalMs: 0, maxIntervalMs: 0 })).status, "SUCCEEDED");
+  assert.ok(m.calls.some((x) => x.method === "GET" && x.path.startsWith("/openapi/v1/multi-image-to-3d/")));
+  const one = c.multiImageTo3d.request({ image: "https://example.com/front.png" });
+  assert.deepEqual(one.image_urls, ["https://example.com/front.png"], "one image still goes as image_urls");
+  await assert.rejects(c.imageTo3d.create({ image: "https://example.com/front.png", views: ["https://example.com/back.png"] }), /multiImageTo3d/);
+});

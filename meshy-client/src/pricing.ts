@@ -172,3 +172,17 @@ export function usdOf(credits: number, usdPerCredit: number | undefined | null):
 export function formatUsd(usd: number): string {
   return usd > 0 && usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
 }
+
+// Rigging, animation and post-processing (docs.meshy.ai/api/pricing, read 2026-12-14). Credits a request, except
+// animation (a credit price per action). The low-poly surcharge is on a latest (meshy-7.5) generation with
+// add_low_poly, refunded when Meshy can't make the low-poly model.
+export const RIGGING_PRICES_READ_ON = "2026-12-14";
+export const RIGGING_CREDITS = 5;
+export const ANIMATION_CREDITS_PER_ACTION = 3;
+export const REMESH_CREDITS = 5;
+export const LOW_POLY_SURCHARGE = 10;
+
+/** An Animation request's credits: 3 for each library action (a motion task's clip counts as one). */
+export function animationCredits(actions: number): number {
+  return Math.max(1, Math.floor(actions)) * ANIMATION_CREDITS_PER_ACTION;
+}

@@ -3,7 +3,9 @@
 // Ctrl+C starts no new tasks and waits for the running ones (they're already paid for) to finish and be saved; a
 // second Ctrl+C quits at once, and the next run picks those tasks up from <out>/.meshy/ without paying again.
 
-import { runMeshy } from "./run.js";
+import { runRigOrAnimate } from "./rig.js";
+import { runText } from "./text.js";
+import { runMeshy, type MeshyCliIo } from "./run.js";
 
 const controller = new AbortController();
 let stops = 0;
@@ -13,11 +15,14 @@ process.on("SIGINT", () => {
   controller.abort();
 });
 
-runMeshy(process.argv.slice(2), {
+const argv = process.argv.slice(2);
+const sub = argv[0] === "rig" || argv[0] === "animate" ? argv[0] : undefined;
+const io: MeshyCliIo = {
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),
   signal: controller.signal,
-}).then(
+};
+(argv[0] === "text" ? runText(argv.slice(1), io) : sub ? runRigOrAnimate(sub, argv.slice(1), io) : runMeshy(argv, io)).then(
   (code) => {
     process.exitCode = stops ? 130 : code;
   },

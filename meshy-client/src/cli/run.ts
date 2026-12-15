@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { dataUri, imageTypeOf, MAX_IMAGE_BYTES, shortDataUri } from "../bytes.js";
 import { createMeshyClient, type Balance, type MeshyClient, type MeshyFetch } from "../client.js";
 import { isMeshyError, type MeshyError } from "../errors.js";
-import { imageTo3dBody, type ModelFormat, type Task } from "../image-to-3d.js";
+import { imageTo3dBody, MULTI_IMAGE_PATH, type ModelFormat, type Task } from "../image-to-3d.js";
 import { DEFAULT_APP, DEFAULT_CREDENTIAL, KEY_ENV, loadMeshyKey } from "../key.js";
 import { formatUsd, PLANS, PRICES_READ_ON, PRICES_SOURCE, usdOf, usdPerCreditOf, type CreditCost } from "../pricing.js";
 import { creditsOf, DEFAULTS, formatsOf, JobError, jobRequestOf, nameFrom, outBase, parseJobs, type JobDefaults, type MeshyJob } from "./jobs.js";
@@ -25,15 +25,19 @@ export const DEFAULT_CONCURRENCY = 4;
 export const USAGE = `meshy-3d: concept images to 3D models with Meshy, into <name>.glb files.
 
   meshy-3d --image <file> [--name <name>] [--image <file> --name <name>]... --out <folder> [options]
+  meshy-3d --image <front> --view <side> [--view <back>]... --name <name> --out <folder> [options]
   meshy-3d --jobs <jobs.json> --out <folder> [options]
+  meshy-3d rig ... | meshy-3d animate ...   (rigging and animation: meshy-3d rig --help)
 
 A jobs file is a JSON array (or { "jobs": [...] }) of
   { "name", "image", "model"?, "smartTopology"?, "texture"?, "pbr"?, "textureResolution"?, "texturePrompt"?,
-    "topology"?, "polycount"?, "remesh"?, "pose"?, "ultra"?, "enhance"?, "formats"? }
-(image relative to the jobs file). The flags below are the defaults for every job. Without --name a model is
+    "topology"?, "polycount"?, "remesh"?, "pose"?, "ultra"?, "enhance"?, "formats"?, "views"? }
+(image and views relative to the jobs file). With views (up to 3 more images of the same object, after the
+front) a job is multi-image to 3D: same credits, better depth. The flags below are the defaults for every job. Without --name a model is
 named after its image file.
 
   --out, -o <folder>         where the models go (made if missing)
+  --view <file>              another view of the --image object (side, back…), up to 3: multi-image to 3D
   --model <id>               latest (default: Meshy 7.1, 20 credits a mesh), meshy-7.1, meshy-6, meshy-6-lite
                              (5), meshy-t2 or meshy-t2.5 (Smart Topology: clean low-poly triangles, 5)
   --smart-topology           Meshy's Smart Topology (meshy-t2.5 unless --model says)
@@ -188,6 +192,11 @@ export async function runMeshy(argv: string[], io: MeshyCliIo): Promise<number> 
     return 0;
   }
   const images = v.image ?? [];
+  const viewFiles = v.view ?? [];
+  if (viewFiles.length && images.length !== 1) {
+    io.err("--view goes with exactly one --image (the front); for several models use a jobs file with views.");
+    return 1;
+  }
   const names = v.name ?? [];
   if (!images.length && !v.jobs) {
     io.err(`Give --image <file> or --jobs <file>.\n\n${USAGE}`);
@@ -227,13 +236,13 @@ export async function runMeshy(argv: string[], io: MeshyCliIo): Promise<number> 
       const file = resolve(cwd, v.jobs);
       jobs = parseJobs(await readFile(file, "utf8"), dirname(file), defaults);
     } else {
-      jobs = parseJobs(JSON.stringify(images.map((image, i) => ({ name: names[i] ?? nameFrom(image), image }))), cwd, defaults);
+      jobs = parseJobs(JSON.stringify(images.map((image, i) => ({ name: names[i] ?? nameFrom(image), image, ...(viewFiles.length ? { views: viewFiles } : {}) }))), cwd, defaults);
     }
   } catch (e) {
     io.err(e instanceof JobError ? e.message : `Couldn't read the jobs: ${(e as Error).message}`);
     return 1;
   }
-  for (const img of new Set(jobs.map((j) => j.image))) {
+  for (const img of new Set(jobs.flatMap((j) => [j.image, ...(j.views ?? [])]))) {
     if (!imageTypeOf(img)) {
       io.err(`${img}: Meshy takes png, jpg or webp images.`);
       return 1;
@@ -305,9 +314,12 @@ export async function runMeshy(argv: string[], io: MeshyCliIo): Promise<number> 
   if (v["dry-run"]) {
     for (const w of work) {
       if (w.pending) continue;
-      const body = imageTo3dBody(jobRequestOf(w.job, dataUri(new Uint8Array(await readFile(w.job.image)), imageTypeOf(w.job.image)!)));
-      io.out(`\n[${w.base}] POST https://api.meshy.ai/openapi/v1/image-to-3d`);
-      io.out(JSON.stringify({ ...body, image_url: shortDataUri(body.image_url) }, null, 2));
+      const uri = async (f: string) => dataUri(new Uint8Array(await readFile(f)), imageTypeOf(f)!);
+      const views = w.job.views?.length ? await Promise.all(w.job.views.map(uri)) : undefined;
+      const body = imageTo3dBody(jobRequestOf(w.job, await uri(w.job.image), views));
+      io.out(`\n[${w.base}] POST https://api.meshy.ai${views ? MULTI_IMAGE_PATH : "/openapi/v1/image-to-3d"}`);
+      const shown = body.image_urls ? { ...body, image_urls: body.image_urls.map(shortDataUri) } : { ...body, image_url: shortDataUri(body.image_url ?? "") };
+      io.out(JSON.stringify(shown, null, 2));
     }
     io.out("\nNothing sent (--dry-run).");
     return 0;
@@ -357,12 +369,15 @@ export async function runMeshy(argv: string[], io: MeshyCliIo): Promise<number> 
     try {
       let taskId = w.pending;
       const body = imageTo3dBody(jobRequestOf(w.job, "https://stand-in.invalid/image.png"));
-      const { image_url: _drop, ...options } = body;
+      const { image_url: _drop, image_urls: _drops, ...options } = body;
+      const api = w.job.views?.length ? meshy.multiImageTo3d : meshy.imageTo3d;
       if (!taskId) {
-        const image = { data: new Uint8Array(await readFile(w.job.image)), mimeType: imageTypeOf(w.job.image)! };
+        const bytesOf = async (f: string) => ({ data: new Uint8Array(await readFile(f)), mimeType: imageTypeOf(f)! });
+        const image = await bytesOf(w.job.image);
+        const views = w.job.views?.length ? await Promise.all(w.job.views.map(bytesOf)) : undefined;
         say(`creating (${w.cost.unknown ? "? credits" : credits(w.cost.credits)})…`);
-        taskId = await meshy.imageTo3d.create(jobRequestOf(w.job, image));
-        await writeFile(pendingFile, JSON.stringify({ task: taskId, name: w.job.name, base: w.base, image: slash(w.job.image), created: new Date(now()).toISOString(), options }, null, 1) + "\n");
+        taskId = await api.create(jobRequestOf(w.job, image, views));
+        await writeFile(pendingFile, JSON.stringify({ task: taskId, name: w.job.name, base: w.base, image: slash(w.job.image), ...(w.job.views?.length ? { views: w.job.views.map(slash) } : {}), created: new Date(now()).toISOString(), options }, null, 1) + "\n");
       }
       rj = {
         name: w.job.name,
@@ -383,7 +398,7 @@ export async function runMeshy(argv: string[], io: MeshyCliIo): Promise<number> 
       say(w.pending ? `picking up task ${taskId} (already paid for)` : `task ${taskId}`);
 
       let shown = "";
-      const task: Task = await meshy.imageTo3d.wait(taskId, {
+      const task: Task = await api.wait(taskId, {
         ...poll,
         onPoll: (t) => {
           rj!.status = t.status;
@@ -527,6 +542,7 @@ function parse(argv: string[]) {
       out: { type: "string", short: "o" },
       jobs: { type: "string" },
       image: { type: "string", multiple: true },
+      view: { type: "string", multiple: true },
       name: { type: "string", short: "n", multiple: true },
       model: { type: "string" },
       "smart-topology": { type: "boolean" },

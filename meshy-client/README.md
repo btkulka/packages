@@ -131,6 +131,10 @@ Every failure is a `MeshyError` (an `HttpError` from http-kit: `status`, `body`,
 | `task_failed` | The task ended FAILED or CANCELED (refunded) | `worthRetrying`: create it again. `invalid_input`: change the image. |
 | `other` | 5xx, timeout, network, abort, `wait_timeout` | Reads retry; `create` doesn't. |
 
+## Multi-image to 3D
+
+`client.multiImageTo3d` is the same API as `imageTo3d` on `/openapi/v1/multi-image-to-3d` (docs.meshy.ai/api/multi-image-to-3d, read **2026-12-14**): the request's `views` (up to 3 more images of the same object after `image`, the front) go as `image_urls` (1–4, front first; with latest the order after the front is left, back, right). Credits are the same as image to 3D (30 textured on latest). `imageTo3d` refuses `views`. First run: a character turnaround (front, side, back) gave full depth where a single front view came out flat.
+
 ## meshy-3d (the CLI)
 
 ```
@@ -148,7 +152,7 @@ It **prints the plan first, every time** (each job, its credits, the run's credi
 
 A created task's id waits in `<out>/.meshy/<name>.json` until its files are written, so a run that stops (Ctrl+C twice, a closed terminal, a timeout, a failed download) picks it up next time at no new charge; that job is marked `resumed` in the new record and its credits stay with the run that created it. One Ctrl+C starts no new tasks and waits for the running ones. A model whose `.glb` exists is skipped. An auth, credits or forbidden error stops the run. Exit codes: 0 done, 1 a failure (or jobs not started), 2 needs `--yes`.
 
-A jobs file is an array (or `{ "jobs": [...] }`) of `{ name?, image, model?, smartTopology?, texture?, pbr?, textureResolution?, texturePrompt?, topology?, polycount?, remesh?, pose?, ultra?, enhance?, formats? }`, `image` relative to the file, `name` defaulting to the image's:
+`--view <file>` (repeated, with exactly one `--image`, the front) makes a multi-image job. A jobs file is an array (or `{ "jobs": [...] }`) of `{ name?, image, views?, model?, smartTopology?, texture?, pbr?, textureResolution?, texturePrompt?, topology?, polycount?, remesh?, pose?, ultra?, enhance?, formats? }`, `image` relative to the file, `name` defaulting to the image's:
 
 ```json
 [
@@ -162,6 +166,41 @@ A jobs file is an array (or `{ "jobs": [...] }`) of `{ name?, image, model?, sma
 npx meshy-3d --jobs jobs.json --out D:/source/toejam/pieces/skyline/models/meshy
 npx meshy-3d --jobs jobs.json --out D:/source/toejam/pieces/skyline/models/meshy --yes
 ```
+
+## Rigging and animation (docs.meshy.ai/api/rigging, /api/animation, read 2026-12-14)
+
+`client.rigging` (POST `/openapi/v1/rigging`, **5 credits**): a skeleton in a textured humanoid (`biped`, default) or
+four-legged (`quadruped`) model, from `inputTaskId` or `modelUrl` (an https URL or a data URI up to 100 MB; a GLB
+facing +Z with at most 380,000 triangles). `heightMeters` (biped default 1.7), `skeletonTemplate` (`meshyrig`
+default, 24 bones in centimetres; `mixamo`, `unity_humanoid`… in metres), `includeFingers`. A finished task's
+`result` has `rigged_character_glb_url` / `_fbx_url` and `basic_animations` (walking and running GLB/FBX, free).
+`rigResult(task)` checks it.
+
+`client.animations` (POST `/openapi/v1/animations`, **3 credits an action**): library actions on a rig
+(`rigTaskId`, `actionIds` 1–10: one file, one clip per action; or a `motionTaskId`), optional `fps`. Library ids:
+docs.meshy.ai/api/animation-library (0 Idle, 1 Walking_Woman, 30 Casual_Walk, 28 Big_Wave_Hello…).
+`animationResult(task)` checks the result. Both have get / wait / list / delete like image to 3D.
+
+Low-poly: `add_low_poly: true` on a latest (meshy-7.5) generation, +10 credits (refunded if it can't be made);
+Remesh is 5 a request. For a model that already exists, a Blender copy is free (Starfall's
+`tools/model-sprite/web-model.py --rebake 1`).
+
+```
+meshy-3d rig --model hero-light.glb --name hero --height 1.6 --out models [--skeleton mixamo] [--yes]
+meshy-3d animate --rig <rigging task id> --actions 0,28 --name hero-idle --out models [--yes]
+```
+Plan first, nothing sent without `--yes`; writes `<name>-rigged.glb/.fbx`, `<name>-walking.glb`, `<name>-running.glb`
+(or `<name>-anim.glb/.fbx`), a `.meta.json`, and a `meshy-<stamp>.json` run record (`aiModel` "rigging" / "animation").
+
+## Text to 3D (`client.textTo3d`, `meshy-3d text`)
+
+Read 2026-12-14 from docs.meshy.ai/api/text-to-3d and /api/pricing. API v2, one call: `POST /openapi/v2/text-to-3d` with `prompt` (≤ 800 chars), `ai_model` (`latest` = Meshy 7.5, `meshy-7.1`, `meshy-6`, `meshy-6-lite`, Smart Topology `meshy-t2` / `meshy-t2.5` / `meshy-t3-preview`), `should_texture`, `texture_model` (`meshy-7` default here, `meshy-n1`, `meshy-6-lite`), `texture_prompt`, `target_polycount` (Smart Topology builds a clean mesh at it; a standard model remeshes to it), `topology`, `pose_mode`, `enable_pbr`. The create answers the task object; read it at `GET /openapi/v2/tasks/{id}`, whose result is in `output` (`get`/`wait` lift it to the top). Credits with Meshy 7 texturing (`textTo3dCredits`): 30 latest / 7.x / 6, 15 t2 / t2.5 / 6-lite, 20 t3-preview; mesh only 20 / 5 / 10; 8K +5.
+
+```
+meshy-3d text --prompt "a woodcutter's axe, ..." --name axe [--prompt ... --name ...] --model meshy-t2.5 --polycount 1500 --out <folder> [--yes]
+```
+
+Plan first, nothing sent without `--yes`; writes `<name>.glb`, `<name>-base_color.png`, `<name>.meta.json` and a `meshy-<stamp>.json` run record.
 
 ## Working on it
 

@@ -9,8 +9,10 @@ import { DEFAULT_AI_MODEL, estimateCredits, type CreditCost, type ModelType, typ
 export interface MeshyJob {
   /** Letters, digits, dot, dash, underscore: the file name. */
   name: string;
-  /** The concept image, an absolute path. */
+  /** The concept image, an absolute path (the front, when there are views). */
   image: string;
+  /** More views of the same object (side, back…), absolute paths: multi-image to 3D. Up to 3. */
+  views?: string[];
   aiModel: string;
   /** Only when asked for (a Smart Topology ai_model sets it by itself). */
   modelType?: ModelType;
@@ -30,7 +32,7 @@ export interface MeshyJob {
   formats: ModelFormat[];
 }
 
-export type JobDefaults = Omit<MeshyJob, "name" | "image">;
+export type JobDefaults = Omit<MeshyJob, "name" | "image" | "views">;
 
 export class JobError extends Error {}
 
@@ -60,9 +62,10 @@ export function formatsOf(value: unknown, fallback: ModelFormat[] = ["glb"]): Mo
 }
 
 /** The library's request for a job, with this image. */
-export function jobRequestOf(job: MeshyJob, image: ImageTo3dRequest["image"]): ImageTo3dRequest {
+export function jobRequestOf(job: MeshyJob, image: ImageTo3dRequest["image"], views?: ImageTo3dRequest["views"]): ImageTo3dRequest {
   return {
     image,
+    views: views ?? (job.views?.length ? job.views.map(() => image) : undefined),
     aiModel: job.aiModel,
     modelType: job.modelType,
     shouldTexture: job.texture,
@@ -123,12 +126,19 @@ export function parseJobs(text: string, baseDir: string, defaults: JobDefaults =
     const image = typeof j.image === "string" ? j.image.trim() : "";
     if (!image) throw new JobError(`${at} has no image.`);
     const name = typeof j.name === "string" && j.name.trim() ? j.name.trim() : nameFrom(image);
+    let views: string[] | undefined;
+    if (j.views !== undefined && j.views !== null) {
+      if (!Array.isArray(j.views) || j.views.some((f) => typeof f !== "string" || !f.trim())) throw new JobError(`${at}: views is a list of image files.`);
+      if (j.views.length > 3) throw new JobError(`${at}: up to 3 views after the front image.`);
+      views = (j.views as string[]).map((f) => resolve(baseDir, f.trim()));
+    }
     if (!/^[\w.-]+$/.test(name)) throw new JobError(`${at}'s name "${name}" has characters a file name can't: letters, digits, dot, dash and underscore only.`);
     const smart = bool(j.smartTopology, at, "smartTopology");
     const ultra = oneOf(j.ultra, ["2k", "4k"] as const, at, "ultra");
     const job: MeshyJob = {
       name,
       image: resolve(baseDir, image),
+      ...(views?.length ? { views } : {}),
       aiModel: typeof j.model === "string" && j.model.trim() ? j.model.trim().toLowerCase() : defaults.aiModel,
       modelType: smart === undefined ? defaults.modelType : smart ? "smart-topology" : undefined,
       texture: bool(j.texture, at, "texture") ?? defaults.texture,

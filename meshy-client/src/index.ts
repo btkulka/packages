@@ -12,6 +12,8 @@ export {
   GEOMETRY_RESOLUTIONS,
   imageTo3dBody,
   MAX_TEXTURE_PROMPT,
+  MAX_VIEWS,
+  MULTI_IMAGE_PATH,
   MODEL_FORMATS,
   MODEL_TYPES,
   POSE_MODES,
@@ -55,5 +57,28 @@ export {
   type RunCredits,
   type TextureResolution,
 } from "./pricing.js";
+export {
+  ANIMATIONS_PATH,
+  animateBody,
+  animationResult,
+  MAX_ACTIONS,
+  MAX_RIG_DATA_URI_BYTES,
+  MAX_RIG_TRIANGLES,
+  rigBody,
+  RIGGING_PATH,
+  rigResult,
+  SKELETON_TEMPLATES,
+  type AnimateBody,
+  type AnimateRequest,
+  type AnimationResult,
+  type AnimationType,
+  type RigBody,
+  type RigRequest,
+  type RigResult,
+  type SkeletonTemplate,
+  type TaskApi,
+} from "./rigging.js";
+export { ANIMATION_CREDITS_PER_ACTION, animationCredits, LOW_POLY_SURCHARGE, REMESH_CREDITS, RIGGING_CREDITS, RIGGING_PRICES_READ_ON } from "./pricing.js";
+export { liftOutput, MAX_PROMPT, TASKS_V2_PATH, TEXT_AI_MODELS, TEXT_TO_3D_PATH, TEXT_TO_3D_PRICES_READ_ON, TEXTURE_MODELS, textTo3dApi, textTo3dBody, textTo3dCredits, type TextAiModel, type TextTo3dApi, type TextTo3dBody, type TextTo3dRequest, type TextureModel } from "./text-to-3d.js";
 export { bytesToBase64, dataUri, IMAGE_TYPES, imageTypeOf, MAX_IMAGE_BYTES, shortDataUri, type ImageMimeType } from "./bytes.js";
 export type { FetchLike, FetchLikeInit, FetchLikeResponse } from "@btkulka/http-kit";

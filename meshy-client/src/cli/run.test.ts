@@ -205,3 +205,19 @@ test("a jobs file runs several at once and the usage is checked", async () => {
   assert.match(e.errors(), /enable_pbr needs should_texture/);
   assert.equal(await runMeshy(["--help"], e.cli), 0);
 });
+
+test("--view makes a multi-image job: one model from the front and its views, same credits", async () => {
+  const d = await scratch("front.png", "side.png", "back.png");
+  const m = fakeMeshy();
+  const r = io(d, m.fetch);
+  assert.equal(await runMeshy(["--image", "front.png", "--view", "side.png", "--view", "back.png", "--name", "girl", "--out", "o", "--texture", "--yes"], r.cli), 0, r.errors());
+  const posts = m.posts();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]!.path, "/openapi/v1/multi-image-to-3d");
+  assert.equal((posts[0]!.body as { image_urls: string[] }).image_urls.length, 3);
+  const made = await readdir(join(d, "o"));
+  assert.ok(made.includes("girl-textured.glb") && made.includes("girl-textured.meta.json"));
+  const bad = io(d, m.fetch);
+  assert.equal(await runMeshy(["--image", "front.png", "--image", "side.png", "--view", "back.png", "--out", "o"], bad.cli), 1);
+  assert.match(bad.errors(), /exactly one --image/);
+});

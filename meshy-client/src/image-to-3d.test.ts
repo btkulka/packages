@@ -68,3 +68,11 @@ test("pose, Ultra, image enhancement, formats and extras", () => {
   refused({ image: url, targetFormats: ["blend" as "glb"] }, /not blend/);
   assert.equal(imageTo3dBody({ image: url, aiModel: "meshy-99" }).ai_model, "meshy-99", "a model the table doesn't know is sent as given");
 });
+
+test("views: multi-image to 3D sends image_urls (front first), up to 4 images, not on Smart Topology", () => {
+  const b = imageTo3dBody({ image: url, views: ["https://example.com/side.png", { data: PNG, mimeType: "image/png" }] });
+  assert.deepEqual(b.image_urls, [url, "https://example.com/side.png", "data:image/png;base64,iVBORw0KGgo="]);
+  assert.equal(b.image_url, undefined);
+  refused({ image: url, views: [url, url, url, url] }, /up to 4 images/);
+  refused({ image: url, aiModel: "meshy-t2.5", views: [url] }, /Smart Topology takes one image/);
+});

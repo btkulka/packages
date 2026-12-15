@@ -8,7 +8,9 @@
 import { defaultFetch, HttpError, isRetryable, retry, retryAfterSeconds, send, sendWith, withQuery, type FetchLike, type FetchLikeResponse } from "@btkulka/http-kit";
 import type { Answer, Call, CallInit, CallOptions } from "./call.js";
 import { invalid, MeshyError, meshyError, wrap } from "./errors.js";
-import { imageTo3dApi, type ImageTo3dApi } from "./image-to-3d.js";
+import { imageTo3dApi, MULTI_IMAGE_PATH, type ImageTo3dApi } from "./image-to-3d.js";
+import { textTo3dApi, type TextTo3dApi } from "./text-to-3d.js";
+import { animationsApi, riggingApi, type AnimateBody, type AnimateRequest, type RigBody, type RigRequest, type TaskApi } from "./rigging.js";
 
 export const MESHY_API_URL = "https://api.meshy.ai";
 export const USER_AGENT = "btkulka-meshy-client/0.1.0";
@@ -50,6 +52,14 @@ export interface Balance {
 
 export interface MeshyClient {
   imageTo3d: ImageTo3dApi;
+  /** Multi-image to 3D: the same calls, with `views` (up to 3 after the front) sent as image_urls. Same credits. */
+  multiImageTo3d: ImageTo3dApi;
+  /** Text to 3D (API v2, one call): a prompt in, a textured model out. 15 credits with a Smart Topology model, 30 with latest. */
+  textTo3d: TextTo3dApi;
+  /** Rigging (5 credits): a skeleton in a textured humanoid / four-legged model, with a walk and a run. */
+  rigging: TaskApi<RigRequest, RigBody>;
+  /** Animation (3 credits an action): library actions on a rig. */
+  animations: TaskApi<AnimateRequest, AnimateBody>;
   /** The account's credits (free to call). */
   balance(o?: CallOptions): Promise<Balance>;
   /** A model or texture file by its signed URL (https only; the key is never sent with it). */
@@ -124,6 +134,10 @@ export function createMeshyClient(options: MeshyClientOptions): MeshyClient {
 
   return {
     imageTo3d: imageTo3dApi({ call }, download),
+    multiImageTo3d: imageTo3dApi({ call }, download, MULTI_IMAGE_PATH),
+    textTo3d: textTo3dApi({ call }, download),
+    rigging: riggingApi({ call }, download),
+    animations: animationsApi({ call }, download),
     async balance(o = {}) {
       const r = await call<Balance>("GET", "/openapi/v1/balance", { signal: o.signal });
       if (!r.data || typeof r.data.balance !== "number") throw new MeshyError("Meshy answered the balance without a number.", { body: r.data });

@@ -80,6 +80,17 @@ export function task(id: string, status: Task["status"], extra: Partial<Task> & 
   };
 }
 
+/** A finished rigging task: the rigged GLB and its walk and run. */
+export function rigTask(id: string): Task {
+  const u = (f: string) => `${ASSETS}/${id}/output/${f}?Expires=1`;
+  return { ...task(id, "SUCCEEDED"), type: "rig", model_urls: undefined, consumed_credits: 5, result: { rigged_character_glb_url: u("Character_output.glb"), rigged_character_fbx_url: u("Character_output.fbx"), basic_animations: { walking_glb_url: u("Animation_Walking_withSkin.glb"), running_glb_url: u("Animation_Running_withSkin.glb") } } };
+}
+
+/** A finished animation task. */
+export function animTask(id: string): Task {
+  return { ...task(id, "SUCCEEDED"), type: "animate", model_urls: undefined, consumed_credits: 3, result: { animation_glb_url: `${ASSETS}/${id}/output/Animation_Idle_withSkin.glb?Expires=1` } };
+}
+
 export interface FakeMeshyOptions {
   /** What each new task goes through as it is polled (the last repeats). Default PENDING, IN_PROGRESS, SUCCEEDED. */
   states?: (id: string, body: Record<string, unknown>) => Task[];
@@ -94,11 +105,11 @@ export function fakeMeshy(o: FakeMeshyOptions = {}) {
   let made = 0;
   let creates = 0;
   const balance = { value: o.balance ?? 1000 };
-  const states = o.states ?? ((id, body) => [task(id, "PENDING"), task(id, "IN_PROGRESS"), task(id, "SUCCEEDED", { textured: body.should_texture === true })]);
+  const states = o.states ?? ((id, body) => [task(id, "PENDING"), task(id, "IN_PROGRESS"), "rig_task_id" in body ? animTask(id) : "input_task_id" in body || "model_url" in body ? rigTask(id) : task(id, "SUCCEEDED", { textured: body.should_texture === true })]);
   const f = fakeFetch((call) => {
     if (call.url.startsWith(ASSETS)) return { status: 200, body: call.url.includes(".png") ? PNG : GLB };
     if (call.path === "/openapi/v1/balance") return ok({ balance: balance.value, monthly_credits: 600, permanent_credits: balance.value - 600, monthly_resets_at: 1_764_547_200_000 });
-    if (call.method === "POST" && call.path === "/openapi/v1/image-to-3d") {
+    if (call.method === "POST" && /^\/openapi\/v1\/((multi-)?image-to-3d|rigging|animations)$/.test(call.path)) {
       const fail = o.createFails?.[creates++];
       if (fail) return fail;
       const id = `task-${++made}`;
@@ -106,7 +117,25 @@ export function fakeMeshy(o: FakeMeshyOptions = {}) {
       tasks.set(id, { states: states(id, body), polls: 0, body });
       return { status: 202, body: { result: id } };
     }
-    const m = /^\/openapi\/v1\/image-to-3d\/([^/?]+)$/.exec(call.path);
+    // API v2 (Text to 3D): the create answers the task object; reads go through /openapi/v2/tasks/{id}, result in output.
+    if (call.method === "POST" && call.path === "/openapi/v2/text-to-3d") {
+      const fail = o.createFails?.[creates++];
+      if (fail) return fail;
+      const id = `task-${++made}`;
+      const body = call.body as Record<string, unknown>;
+      tasks.set(id, { states: states(id, body), polls: 0, body });
+      return { status: 202, body: { id, type: "text-to-3d", status: "PENDING", progress: 0, output: null, result: id } };
+    }
+    const v2 = /^\/openapi\/v2\/tasks\/([^/?]+)$/.exec(call.path);
+    if (v2 && call.method === "GET") {
+      const t = tasks.get(decodeURIComponent(v2[1]!));
+      if (!t) return failure(404, "Task not found");
+      const s = t.states[Math.min(t.polls++, t.states.length - 1)]!;
+      const { model_urls, texture_urls, thumbnail_url, ...rest } = s;
+      const done = s.status === "SUCCEEDED";
+      return ok({ ...rest, type: "text-to-3d", output: done ? { model_urls, texture_urls, thumbnail_url, face_count: 1500 } : null }, done || s.status === "FAILED" ? undefined : { "Retry-After": "0" });
+    }
+    const m = /^\/openapi\/v1\/(?:(?:multi-)?image-to-3d|rigging|animations)\/([^/?]+)$/.exec(call.path);
     if (m && call.method === "GET") {
       const t = tasks.get(decodeURIComponent(m[1]!));
       if (!t) return failure(404, "Task not found");

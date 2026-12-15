@@ -35,6 +35,12 @@ export interface ImageBytes {
 export interface ImageTo3dRequest {
   /** A public https URL, a `data:image/...;base64,` URI, or the bytes (sent as a data URI). JPG, PNG or WebP, up to 20 MB, each side at least 32 px. */
   image: string | ImageBytes;
+  /**
+   * Multi-image to 3D: up to 3 more views of the same object after `image` (the front), e.g. side and back, in the
+   * same forms as `image`. The body then carries `image_urls` and goes to `multiImageTo3d` (same credits). Not on
+   * Smart Topology.
+   */
+  views?: Array<string | ImageBytes>;
   /** `latest` (Meshy's default, Meshy 7.1), `meshy-7.1`, `meshy-6`, `meshy-6-lite`; `meshy-t2`, `meshy-t2.5` for Smart Topology. */
   aiModel?: string;
   /** `standard` (Meshy's default) or `smart-topology`. A Smart Topology ai_model sets it by itself. */
@@ -71,7 +77,10 @@ export interface ImageTo3dRequest {
 
 /** The body `create` sends. */
 export interface ImageTo3dBody {
-  image_url: string;
+  /** One image (image to 3D). */
+  image_url?: string;
+  /** Front first, then up to 3 more views (multi-image to 3D). */
+  image_urls?: string[];
   ai_model: string;
   model_type?: ModelType;
   should_texture: boolean;
@@ -160,6 +169,11 @@ export interface ImageTo3dApi {
 }
 
 const PATH = "/openapi/v1/image-to-3d";
+// Multi-image to 3D (docs.meshy.ai/api/multi-image-to-3d, read 2026-12-14): the same task shape and the same credits
+// as image to 3D, with `image_urls` (1–4: the front first, then other views) in place of `image_url`.
+export const MULTI_IMAGE_PATH = "/openapi/v1/multi-image-to-3d";
+/** Views after the front: Meshy takes 4 images in all. */
+export const MAX_VIEWS = 3;
 const FINAL = new Set(["SUCCEEDED", "FAILED", "CANCELED"]);
 
 const has = <T>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
@@ -197,7 +211,11 @@ export function imageTo3dBody(req: ImageTo3dRequest): ImageTo3dBody {
   const smart = modelType === "smart-topology";
   const textured = req.shouldTexture === true;
 
-  const body: ImageTo3dBody = smart ? { image_url, ai_model, model_type: "smart-topology", should_texture: textured } : { image_url, ai_model, should_texture: textured };
+  const views = req.views ?? [];
+  if (views.length > MAX_VIEWS) throw invalid(`Multi-image to 3D takes up to ${MAX_VIEWS + 1} images: the front and ${MAX_VIEWS} more views.`);
+  if (views.length && smart) throw invalid("Smart Topology takes one image (no extra views).");
+  const where = views.length ? { image_urls: [image_url, ...views.map(imageUrlOf)] } : { image_url };
+  const body: ImageTo3dBody = smart ? { ...where, ai_model, model_type: "smart-topology", should_texture: textured } : { ...where, ai_model, should_texture: textured };
 
   const textureOnly: [keyof ImageTo3dRequest, string][] = [["enablePbr", "enable_pbr"], ["textureResolution", "texture_resolution"], ["texturePrompt", "texture_prompt"], ["textureModel", "texture_model"]];
   for (const [k, wire] of textureOnly) if (req[k] !== undefined && req[k] !== false && !textured) throw invalid(`${wire} needs should_texture (a mesh-only task has no texture).`);
@@ -272,17 +290,30 @@ export function taskFailure(task: Task): MeshyError | undefined {
   return undefined;
 }
 
-export function imageTo3dApi({ call }: Transport, download: (url: string, o?: CallOptions) => Promise<Uint8Array>): ImageTo3dApi {
+/** The request's body for this endpoint: image to 3D refuses views; multi-image to 3D always sends `image_urls`. */
+function bodyFor(path: string, req: ImageTo3dRequest): ImageTo3dBody {
+  const body = imageTo3dBody(req);
+  if (path === PATH && body.image_urls) throw invalid("Extra views go to multi-image to 3D: use multiImageTo3d.");
+  if (path === MULTI_IMAGE_PATH && body.image_url) {
+    const { image_url, ...rest } = body;
+    return { image_urls: [image_url], ...rest };
+  }
+  return body;
+}
+
+/** Image to 3D, or (with path MULTI_IMAGE_PATH) multi-image to 3D: the same calls on either endpoint. */
+export function imageTo3dApi({ call }: Transport, download: (url: string, o?: CallOptions) => Promise<Uint8Array>, path: string = PATH): ImageTo3dApi {
+  const PATH_ = path;
   const seg = (id: string) => {
     const v = (id ?? "").trim();
     if (!v) throw invalid("No task id given.");
     return encodeURIComponent(v);
   };
-  const getAnswer = (id: string, o: CallOptions = {}) => call<Task>("GET", `${PATH}/${seg(id)}`, { signal: o.signal });
+  const getAnswer = (id: string, o: CallOptions = {}) => call<Task>("GET", `${PATH_}/${seg(id)}`, { signal: o.signal });
 
   const create = async (req: ImageTo3dRequest, o: CallOptions = {}): Promise<string> => {
-    const body = imageTo3dBody(req);
-    const r = await call<{ result?: unknown }>("POST", PATH, { body, signal: o.signal, retry: "refused", timeoutMs: 120_000 });
+    const body = bodyFor(PATH_, req);
+    const r = await call<{ result?: unknown }>("POST", PATH_, { body, signal: o.signal, retry: "refused", timeoutMs: 120_000 });
     const id = r.data?.result;
     if (typeof id !== "string" || !id) throw new MeshyError("Meshy answered the new task without an id.", { body: r.data });
     return id;
@@ -326,16 +357,16 @@ export function imageTo3dApi({ call }: Transport, download: (url: string, o?: Ca
   };
 
   return {
-    request: imageTo3dBody,
+    request: (req) => bodyFor(PATH_, req),
     create,
     get: async (id, o = {}) => (await getAnswer(id, o)).data,
     wait,
     async list(o = {}) {
-      const r = await call<Task[]>("GET", PATH, { signal: o.signal, query: { page_num: o.pageNum, page_size: o.pageSize, sort_by: o.sortBy ?? "-created_at" } });
+      const r = await call<Task[]>("GET", PATH_, { signal: o.signal, query: { page_num: o.pageNum, page_size: o.pageSize, sort_by: o.sortBy ?? "-created_at" } });
       return Array.isArray(r.data) ? r.data : [];
     },
     async delete(id, o = {}) {
-      await call<unknown>("DELETE", `${PATH}/${seg(id)}`, { signal: o.signal });
+      await call<unknown>("DELETE", `${PATH_}/${seg(id)}`, { signal: o.signal });
     },
     async generate(req, o = {}) {
       if (req.targetFormats && !req.targetFormats.includes("glb")) throw invalid("generate downloads the GLB: put glb among targetFormats.");
