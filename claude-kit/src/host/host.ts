@@ -36,7 +36,7 @@ import { FileStore } from "./files.js";
 import { ImageStore, type ImageTools } from "./images.js";
 import { ASK_TOOL, BLOCK_SERVER, BLOCK_TOOL, BLOCK_TOOL_DESCRIPTION, BLOCK_TOOL_NAME, blockToolShape, questionAnswers, questionsBlock, type ZodLike } from "./blocks.js";
 import { contextWrapper, detailOf, firstLine, fromWrapper, MAX_ITEMS, rowMaker } from "./items.js";
-import { toolLabel } from "../words.js";
+import { needsSignIn, toolLabel } from "../words.js";
 import type { AgentSdk, CanUseToolLike, PermissionResultLike, QueryLike, Said, SdkMessage, SdkUserMessage, SlashCommandLike, ToolResultLike } from "./sdk.js";
 import { nextCron } from "./cron.js";
 import { openTerminal } from "./terminal.js";
@@ -156,7 +156,20 @@ export interface ChatHostOptions {
   unseenMs?: number;
   /** One on screen lets it go after this long with nothing said: 30 minutes. */
   idleMs?: number;
+  /**
+   * The app's Claude Code sign-in, in place of Claude Code's own /login (which only a terminal can run): /login typed
+   * in a chat (or sent from a phone, or over the app's MCP) runs it, and the / menu lists it. It resolves with a line
+   * for the chat ("Signed in as …") and calls restartStopped() once Claude Code is in, as the app's own Sign in does.
+   */
+  signIn?: () => Promise<string | void>;
+  /** The same for /logout: the app's Sign out, which calls dropSessions(). */
+  signOut?: () => Promise<string | void>;
 }
+
+/** What a chat stopped for want of a login shows when Claude Code's own words are missing. */
+const NOT_SIGNED_IN = "Not logged in · Please run /login";
+/** A message that failed for want of a login goes again once Claude Code is signed in, if it failed this recently. */
+const RETRY_MS = 30 * 60_000;
 
 /** `turn`: when the turn it was on began, while one is (what resumeInterrupted picks up after a restart); `resumed`: that turn was itself one picked up so. */
 type SavedChat = { id: string; title?: string; about?: string; context?: string; sessionId?: string; folder: string; model?: string; mode?: ClaudeMode; turn?: string; resumed?: boolean };
@@ -245,6 +258,12 @@ type Chat = {
   gen: number;
   /** Messages sent before the session was up; they go in once it is. */
   early: Said[];
+  /** The last message that went to Claude, as sent. */
+  lastSent?: Said;
+  /** The turn's reply said Claude Code isn't signed in (authentication_failed): its result stops the chat. */
+  authFailed?: boolean;
+  /** The message that failed for want of a login, sent again by restartStopped() once Claude Code is in. */
+  retry?: { said: Said; at: number };
   /** The page it was started from, for Claude, until the first message takes it along. */
   context?: string;
   /** Stop was pressed: the turn's error result is the stop, not a failure. */
@@ -627,6 +646,9 @@ export class ChatHost {
       }
       case "assistant": {
         if (m.parent_tool_use_id) return this.jobWorks(c, m.parent_tool_use_id, m.message?.content);
+        // Not signed in: the "reply" is Claude Code's "Not logged in · Please run /login", not Claude's. The result
+        // that follows stops the chat, which then offers the app's Sign in (signedOut).
+        if (m.error === "authentication_failed") return void (c.authFailed = true);
         const items = this.rows.assistantItems(m.uuid, m.message?.content, "running");
         if (items.some((i) => i.kind === "claude")) this.setStream(c, "", true);
         // Web search's results come in the same message as its call.
@@ -638,6 +660,8 @@ export class ChatHost {
         if (!m.parent_tool_use_id) this.set(c, { items: this.rows.withResults(c.state.items, m.message?.content, new Date().toISOString()) });
         return;
       case "result": {
+        const failure = m.subtype !== "success" ? (m.errors ?? []).join("\n") : m.is_error ? m.result : undefined;
+        if (!c.stopping && (c.authFailed || needsSignIn(failure))) return this.signedOut(c, failure?.trim() || NOT_SIGNED_IN);
         // A reply cut off by Stop keeps what it had written.
         if (c.stopping && c.stream.trim()) this.push(c, { kind: "claude", id: this.nextId(), text: c.stream });
         this.setStream(c, "", true);
@@ -932,7 +956,29 @@ export class ChatHost {
       c.early = resumed;
       return void this.open(c, true);
     }
-    this.set(c, { status: "error", activity: undefined, jobs: undefined, error: error ?? c.stderr.at(-1) ?? "Claude Code stopped." });
+    const why = error ?? (c.authFailed ? NOT_SIGNED_IN : undefined) ?? c.stderr.at(-1) ?? "Claude Code stopped.";
+    // Stopped for want of a login: what was sent goes again once Claude Code is in (restartStopped).
+    if ((c.authFailed || needsSignIn(why)) && c.lastSent) c.retry = { said: c.lastSent, at: Date.now() };
+    c.authFailed = false;
+    this.set(c, { status: "error", activity: undefined, jobs: undefined, error: why });
+  }
+
+  /**
+   * A turn failed because Claude Code isn't signed in (or its login died): the
+   * session goes (one started signed out stays so), and the chat stops with
+   * Claude Code's words, so the screens offer the app's Sign in. The message
+   * that failed goes again once it's in (restartStopped).
+   */
+  private signedOut(c: Chat, error: string) {
+    c.authFailed = false;
+    if (c.lastSent) c.retry = { said: c.lastSent, at: Date.now() };
+    c.turnSince = undefined;
+    c.turnResumed = false;
+    c.idleSince = Date.now();
+    this.closeSession(c);
+    this.set(c, { status: "error", activity: undefined, error });
+    this.save();
+    this.notify(c, { kind: "needs", title: "Claude Code needs signing in", detail: error });
   }
 
   private settleAsks(c: Chat, message: string) {
@@ -1096,6 +1142,10 @@ export class ChatHost {
   private say(c: Chat, text: string, images: Awaited<ReturnType<ChatHost["attach"]>> = [], files: ChatFile[] = [], from?: string): ChatState {
     const t = text.trim();
     if (!t && !images.length && !files.length) throw new Error("Say something to send.");
+    // /login and /logout are the app's sign-in (Claude Code's own need a terminal).
+    const account = !images.length && !files.length ? /^\/(login|logout)$/i.exec(t)?.[1]?.toLowerCase() : undefined;
+    if (account === "login" && this.opts.signIn) return this.account(c, t, from, "login", this.opts.signIn);
+    if (account === "logout" && this.opts.signOut) return this.account(c, t, from, "logout", this.opts.signOut);
     // A block waiting: words alone answer it (the turn is waiting on it, so a message would only queue behind it); with images or files, it ends and the message goes.
     const waiting = [...c.blocks.values()].at(-1);
     if (waiting && t && !images.length && !files.length) {
@@ -1116,6 +1166,8 @@ export class ChatHost {
         ]
       : words;
     c.context = undefined;
+    c.lastSent = sent;
+    c.retry = undefined;
     if (!c.title) this.titleFrom(c, t || (images.length === 1 ? "An image" : images.length ? `${images.length} images` : files.length === 1 ? files[0].name : `${files.length} files`));
     c.turnSince ??= Date.now();
     c.cutOff = undefined;
@@ -1127,6 +1179,21 @@ export class ChatHost {
       c.early.push(sent);
       void this.startChat(c);
     }
+    return this.stateOf(c);
+  }
+
+  /**
+   * /login or /logout in a chat: the app's sign-in or sign-out runs, the chat
+   * saying so as it goes. Nothing goes to Claude. Once signed in, the app calls
+   * restartStopped(), which sends a message that had failed for want of it again.
+   */
+  private account(c: Chat, text: string, from: string | undefined, what: "login" | "logout", run: () => Promise<string | void>): ChatState {
+    this.push(c, { kind: "you", id: this.nextId(), text, ...(from ? { from } : {}) });
+    if (what === "login") this.note(c, "Signing Claude Code in: finish in the browser window that opens.");
+    run().then(
+      (line) => this.chats.has(c.id) && this.note(c, line || (what === "login" ? "Claude Code is signed in." : "Claude Code is signed out.")),
+      (e: unknown) => this.chats.has(c.id) && this.note(c, `${what === "login" ? "Signing in" : "Signing out"} didn't finish: ${e instanceof Error ? e.message : String(e)}`, true),
+    );
     return this.stateOf(c);
   }
 
@@ -1377,13 +1444,20 @@ export class ChatHost {
   /** The slash commands a chat's session takes, for the box's / menu. Its session starts if it isn't up (typing starts it anyway). */
   async commands(ref?: string): Promise<ChatCommand[]> {
     const c = this.find(ref);
-    await this.startChat(c);
+    // A chat stopped for want of a login stays stopped (and showing Sign in) while /login is typed.
+    const signedOut = c.state.status === "error" && needsSignIn(c.state.error);
+    if (!signedOut) await this.startChat(c);
     const q = c.session?.q;
     if (q && !c.commands && q.supportedCommands) {
       const list = await q.supportedCommands().catch(() => undefined);
       if (c.session?.q === q && !c.commands) c.commands = list;
     }
-    return menuCommands(c.commands ?? [], this.terminalOnly);
+    // The app's sign-in stands in for Claude Code's terminal-only /login and /logout.
+    const own: ChatCommand[] = [
+      ...(this.opts.signIn ? [{ name: "login", description: "Sign Claude Code in with your Claude account", builtin: true }] : []),
+      ...(this.opts.signOut ? [{ name: "logout", description: "Sign Claude Code out on this computer", builtin: true }] : []),
+    ];
+    return [...own, ...menuCommands(c.commands ?? [], this.terminalOnly).filter((x) => !own.some((o) => o.name === x.name))];
   }
 
   /** The app's defaults changed (its settings): mode and model apply to the chat shown too; a new folder is for new chats, or the shown one if nothing's been said in it. */
@@ -1419,9 +1493,32 @@ export class ChatHost {
     this.listeners.clear();
   }
 
-  /** Claude Code signed in: every chat that had stopped is ready again, and picks its conversation back up at its next message. */
+  /**
+   * Claude Code signed in: a session that's up but not on a turn goes (one
+   * started before the sign-in would carry on without it), every chat that
+   * had stopped is ready again, and one whose message failed for want of the
+   * login in the last half hour sends it again. The rest pick their
+   * conversation back up at their next message.
+   */
   restartStopped() {
-    for (const c of this.chats.values()) if (c.state.status === "error" && !c.session) this.set(c, { status: "off", error: undefined });
+    const now = Date.now();
+    for (const c of this.chats.values()) {
+      const again = c.retry && now - c.retry.at < RETRY_MS ? c.retry.said : undefined;
+      c.retry = undefined;
+      if (c.state.status === "working" || c.state.status === "starting" || c.asks.size || c.blocks.size || c.state.jobs?.some((j) => !j.ended)) continue;
+      if (c.session) {
+        this.closeSession(c);
+        this.set(c, { status: "off" });
+      }
+      if (again) {
+        this.note(c, "Claude Code is signed in: sending your last message again.");
+        c.turnSince = now;
+        this.save();
+        c.early.push(again);
+        this.set(c, { status: "working", error: undefined });
+        void this.startChat(c);
+      } else if (c.state.status === "error") this.set(c, { status: "off", error: undefined });
+    }
   }
 
   /** A note on a chat's conversation from the app (something it did for Claude, like a hook's): shown, not sent to Claude, and not kept in the transcript. */

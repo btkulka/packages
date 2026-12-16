@@ -65,11 +65,13 @@ function fakeSdk(o: { tools?: boolean; commands?: SlashCommandLike[] } = {}) {
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-function setup(o: { tools?: boolean; blocks?: boolean; commands?: SlashCommandLike[]; augment?: (text: string) => string | undefined } = {}) {
+function setup(
+  o: { tools?: boolean; blocks?: boolean; commands?: SlashCommandLike[]; augment?: (text: string) => string | undefined; signIn?: () => Promise<string | void>; signOut?: () => Promise<string | void> } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "claude-kit-"));
   const { sdk, queries, tools } = fakeSdk(o);
   const events: ClaudeEvent[] = [];
-  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment });
+  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment, signIn: o.signIn, signOut: o.signOut });
   host.on((e) => events.push(e));
   return { host, queries, events, tools, done: () => (host.dispose(), rmSync(dir, { recursive: true, force: true })) };
 }
@@ -277,6 +279,94 @@ describe("ChatHost", () => {
       queries[0].say({ type: "system", subtype: "commands_changed", commands: [{ name: "new-skill", description: "Just added", argumentHint: "" }] });
       await tick();
       assert.deepEqual((await host.commands()).map((c) => c.name), ["new-skill"]);
+    } finally {
+      done();
+    }
+  });
+
+  /** Claude Code's answer to a turn when it isn't signed in. */
+  const notSignedIn = (q: { say(m: SdkMessage): void }) => {
+    q.say({ type: "assistant", parent_tool_use_id: null, uuid: "a-auth", error: "authentication_failed", message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] } });
+    q.say({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
+  };
+
+  it("stops a chat Claude Code isn't signed in for, and sends its message again once it is", async () => {
+    const { host, queries, done } = setup();
+    try {
+      await host.send("hello there");
+      await tick();
+      notSignedIn(queries[0]);
+      await tick();
+      let c = host.chatState();
+      // No "reply" from Claude and no notes: the chat stops with Claude Code's words, its session gone.
+      assert.equal(c.status, "error");
+      assert.equal(c.error, "Not logged in · Please run /login");
+      assert.deepEqual(c.items.map((i) => i.kind), ["you"]);
+      assert.equal(queries[0].closed, true);
+      host.restartStopped();
+      await tick();
+      c = host.chatState();
+      assert.equal(queries.length, 2);
+      assert.equal(queries[1].got[0].message.content, "hello there");
+      assert.equal(c.status, "working");
+      assert.ok(c.items.some((i) => i.kind === "note" && /sending your last message again/.test(i.text)));
+      // A login that dies mid-chat (no authentication_failed, just the result) stops it the same way.
+      queries[1].say({ type: "result", subtype: "success", is_error: true, result: "OAuth token has expired · Please run /login" });
+      await tick();
+      assert.equal(host.chatState().status, "error");
+      assert.equal(host.chatState().error, "OAuth token has expired · Please run /login");
+    } finally {
+      done();
+    }
+  });
+
+  it("runs the app's sign-in for /login instead of sending it, and lists /login and /logout without starting a stopped chat", async () => {
+    let ins = 0;
+    let outs = 0;
+    const hostRef: { h?: ChatHost } = {};
+    const { host, queries, done } = setup({
+      signIn: async () => {
+        ins++;
+        hostRef.h?.restartStopped();
+        return "Signed in as ben@example.com.";
+      },
+      signOut: async () => void outs++,
+    });
+    hostRef.h = host;
+    try {
+      await host.send("hello there");
+      await tick();
+      notSignedIn(queries[0]);
+      await tick();
+      // Typing / in the stopped chat leaves it stopped (no new session) and offers the app's sign-in.
+      const list = await host.commands();
+      assert.equal(queries.length, 1);
+      assert.deepEqual(list.map((x) => x.name), ["login", "logout"]);
+      assert.equal(host.chatState().status, "error");
+      host.send("/login");
+      await tick();
+      assert.equal(ins, 1);
+      const c = host.chatState();
+      // /login never reached Claude: the only message the new session got is the one that had failed.
+      assert.equal(queries.length, 2);
+      assert.deepEqual(queries[1].got.map((m) => m.message.content), ["hello there"]);
+      assert.ok(c.items.some((i) => i.kind === "you" && i.text === "/login"));
+      assert.ok(c.items.some((i) => i.kind === "note" && i.text === "Signed in as ben@example.com."));
+      await host.send("/logout");
+      await tick();
+      assert.equal(outs, 1);
+      assert.ok(host.chatState().items.some((i) => i.kind === "note" && i.text === "Claude Code is signed out."));
+    } finally {
+      done();
+    }
+  });
+
+  it("leaves /login to Claude Code when the app has no sign-in", async () => {
+    const { host, queries, done } = setup();
+    try {
+      await host.send("/login");
+      await tick();
+      assert.equal(queries[0].got[0].message.content, "/login");
     } finally {
       done();
     }

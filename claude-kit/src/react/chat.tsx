@@ -1001,11 +1001,11 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               ))}
               {chat.status === "error" && (
                 <div className="ck-ask">
-                  <span className="ck-callout">Claude Code stopped</span>
+                  <span className="ck-callout">{signedOut ? "Claude Code isn't signed in" : "Claude Code stopped"}</span>
                   {chat.error && <span className="ck-caption ck-ink2">{chat.error}</span>}
-                  {signedOut && (ui.phone || !ui.signIn) && (
+                  {signedOut && (
                     <span className="ck-caption ck-ink3">
-                      {ui.phone ? "Sign Claude Code in on the computer it runs on." : "Sign Claude Code in: run claude in a terminal and /login."} This chat starts again once it's in.
+                      {ui.phone ? "Sign Claude Code in on the computer it runs on." : ui.signIn ? "Sign in here, or type /login." : "Sign Claude Code in: run claude in a terminal and /login."} This chat carries on once it's in.
                     </span>
                   )}
                   <div className="ck-row ck-gap">
