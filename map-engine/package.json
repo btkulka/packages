@@ -1,0 +1,52 @@
+{
+  "name": "@btkulka/map-engine",
+  "version": "0.1.0",
+  "description": "One map engine for Ben's 3D map apps (Starfall's v2 world, Tome's world and battle maps): where things go and how they move, while each app keeps how they look. Pure, seeded and renderer-free in core and paths: a path network that lays lanes nearest-first so later ones merge into trunk lanes, with stairs where a lane climbs a level and bridges over short water, and walkways for the walkers. Each app hands it a MapView of its own tiles.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "map-engine"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./core": {
+      "types": "./dist/esm/core/index.d.ts",
+      "import": "./dist/esm/core/index.js",
+      "require": "./dist/cjs/core/index.js"
+    },
+    "./paths": {
+      "types": "./dist/esm/paths/index.d.ts",
+      "import": "./dist/esm/paths/index.js",
+      "require": "./dist/cjs/paths/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}
