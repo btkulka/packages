@@ -10,6 +10,10 @@ always gives the same answer, on every client.
 
 (Tome sits a folder deeper: `file:../../packages/map-engine`.)
 
+A `file:` link resolves `three`, `react` and `@react-three/fiber` from `D:/source/packages/node_modules`, so an app
+must dedupe them or it loads second copies: `resolve: { dedupe: ["three"] }` in its Vite config (both apps have it),
+plus `"react", "react-dom", "@react-three/fiber"` before using `/react`.
+
 | Entry point | What | three.js |
 |---|---|---|
 | `@btkulka/map-engine` / `/core` | The grid (`Step`, `Side`, `tileKey`, `nearestFirst`, `chebyshev`), `MinHeap`, seeded `hash`, `valueNoise`, `seedShift`, `smoothstep`; the wind field (`WIND`, `windGust`, `windFrom`, `nightFactor`); the mote flow field (`valueNoise3`, `flowAngle`, `createMoteField`, `MOTE_PRESETS`) | no |
