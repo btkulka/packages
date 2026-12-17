@@ -43,6 +43,11 @@
       "types": "./dist/esm/react/index.d.ts",
       "import": "./dist/esm/react/index.js",
       "require": "./dist/cjs/react/index.js"
+    },
+    "./audio": {
+      "types": "./dist/esm/audio/index.d.ts",
+      "import": "./dist/esm/audio/index.js",
+      "require": "./dist/cjs/audio/index.js"
     }
   },
   "files": [

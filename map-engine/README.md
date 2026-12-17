@@ -12,17 +12,17 @@ always gives the same answer, on every client.
 
 | Entry point | What | three.js |
 |---|---|---|
-| `@btkulka/map-engine` / `/core` | The grid (`Step`, `Side`, `tileKey`, `nearestFirst`, `chebyshev`), `MinHeap`, seeded `hash`, `valueNoise`, `seedShift`, `smoothstep` | no |
+| `@btkulka/map-engine` / `/core` | The grid (`Step`, `Side`, `tileKey`, `nearestFirst`, `chebyshev`), `MinHeap`, seeded `hash`, `valueNoise`, `seedShift`, `smoothstep`; the wind field (`WIND`, `windGust`, `windFrom`, `nightFactor`); the mote flow field (`valueNoise3`, `flowAngle`, `createMoteField`, `MOTE_PRESETS`) | no |
 | `@btkulka/map-engine/paths` | The path network, stairs and bridges, walkways | no |
 | `@btkulka/map-engine/place` | Ecology prop placement, the village field and village dressing | no |
-| `@btkulka/map-engine/fx` | Wind sway patched into any material (and its shadow), the light rig (glows, ground pools, a fixed pool of real lights), chimney smoke, the character light cap, `chainPatch` | yes (peer `three` ^0.187) |
-| `@btkulka/map-engine/react` | `useSway`, `useFxClock`, `<LightRig>`, `<Smoke>` over `fx` for @react-three/fiber | yes (optional peers `react` ≥ 18, `@react-three/fiber` ≥ 8) |
+| `@btkulka/map-engine/fx` | Wind sway patched into any material (and its shadow), the light rig (glows, ground pools, a fixed pool of real lights), chimney smoke, motes (`createMotes`: fireflies, snow, embers), the character light cap, `chainPatch` | yes (peer `three` ^0.187) |
+| `@btkulka/map-engine/react` | `useSway`, `useFxClock`, `<LightRig>`, `<Smoke>`, `<Motes>` over `fx` for @react-three/fiber | yes (optional peers `react` ≥ 18, `@react-three/fiber` ≥ 8) |
+| `@btkulka/map-engine/audio` | Ambience: survey the land near the focus and mix bed levels by land and night (`createAmbienceMix`, `surveyLand`, `ambienceTargets`, `STARFALL_BEDS`); playback stays in the app | no |
 
 `core` also holds the wind: `WIND` / `windPhase` (Starfall's 2D ripple), `windGust(x, z, t)` (0 calm … 1 full gust,
 the field the sway shader reads, from the same `GUST` constants), `windSwing`, `windAt` (into a reused sample),
 `windFrom(dx, dy)`, and `nightFactor(dayPhase)` (Starfall's dawn and dusk).
 
-Planned (see CLAUDE.md): motes, `/audio` (ambience weights).
 
 ## Paths
 
@@ -175,6 +175,30 @@ useSway(treeMaterial, 0.08, [0.15, 0.9]);
 <LightRig sources={settlementLights} night={() => propUniforms.uNightGlow.value} realLights={4} />
 <Smoke emitters={chimneys} night={() => propUniforms.uNightGlow.value} />
 ```
+
+## Motes
+
+`createMoteField(opts)` (core) is Starfall's Stillfall: a seeded population on a layered value-noise flow field,
+force small and inertia large so motes coast, in typed-array columns with no per-frame allocation. `mode: "screen"`
+reproduces Stillfall exactly; `mode: "world"` (default) lays the field on the ground plane round a moving centre.
+`createMotes(scene, { kind, seed, count, radius, height, dayKeep, groundAt, mask, … })` (fx) draws it as one
+`THREE.Points` (additive for fireflies and embers); `update(dt, focus, night)`. In R3F:
+
+```tsx
+<Motes kind="fireflies" seed={seed} dayKeep={0} focus={() => controls.target} night={() => night}
+  groundAt={groundHeight} mask={(x, z) => (isWood(x, z) ? 1 : 0)} />
+```
+
+## Audio
+
+```ts
+const mix = createAmbienceMix({ terrainAt, heightAt, villageAt }, { classify: (g) => (wood(g) ? "forest" : water(g) ? "water" : "open") });
+mix.update(dt, focusTileX, focusTileY, night, cameraDistance);   // each frame
+mix.levels.forest_day; // eased gains per bed (forest_day, forest_night, water, wind, village, night); mix.targets raw
+```
+
+Beds are a table (`STARFALL_BEDS` by default: `{ max, weight(ctx) }`); pass your own to rename or retune. The land is
+surveyed every 0.5 s; `levels` ease with a 0.8 s time constant. The app owns the sound files and playback.
 
 ## Tests
 

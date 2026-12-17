@@ -4,7 +4,7 @@ One map engine for Ben's 3D map apps (`@btkulka/map-engine`): Starfall's v2 worl
 and Tome's world and battle maps (`D:/source/dnd/notion-tome-adventures/src/features/maps`). It decides where
 things go and how they move; each app keeps how they look.
 
-**Status (Dec 16 2026): waves 0 and 1 done** (`core`, `paths`). Read "Where the build stands" before starting a
+**Status (Dec 16 2026): the engine is built** (`core`, `paths`, `place`, `fx`, `react`, `audio`); Tome has adopted paths, place and (in progress) fx; Starfall's switch (wave 6) is in progress. Read "Where the build stands" before starting a
 wave, and keep it true as you build. README.md is the reference for what exists.
 
 ## Brief
@@ -148,8 +148,8 @@ One wave per chat. Each ends with tests green in the package and the adopting ap
 |---|---|
 | 0 Scaffold | done Dec 16 2026: package.json (exports `.`, `./core`, `./paths`), tsconfigs, README, purity test |
 | 1 core + paths | done Dec 16 2026: `pathNetwork` + `walkwaysOf` ported and generalised; identical to Starfall on 3 seeds (fixtures/), 12 tests. Starfall-only parts stay in Starfall: `outingsOf`, `frontTile`, `starterPaths`, and building the blocked / flank / roots sets from cottages, sites and the idol (fixtures/dump-starfall.mts shows that adapter, for wave 6) |
-| 2 Tome adopts paths | not started |
-| 3 place | not started |
-| 4 fx + react | not started |
-| 5 motes + audio | not started |
+| 2 Tome adopts paths | done Dec 16 2026 (Tome 8d94001): gen/roadNetwork.ts adapter (biome costs, ocean/shallows blocked, bridges ≤ 3 tiles with a dearer toll, hub = city › castle › town), terrain/roadSteps.ts canStep (one step walks if fine elevation rises ≤ 0.75 step, else stairs), stone treads + lake decks in render/channels.ts + geometry.ts. New regions only: roads are stored per map as 'path' objects. No pathMask: Tome's road ribbons already carve the ground. Awaiting Ben's look |
+| 3 place | package half done Dec 16 2026 (318fc02): `/place` (placeProps phases, rules, contextReader, villageField, villageDressing by roles) + core hash/valueNoise/seedShift/smoothstep; identical to Starfall's propsForRegion(40) + villageProps on 3 seeds, in order (fixtures/starfall-props-*); Starfall adapter ready in src/place/starfall.test.ts. Tome half done (Tome 32d235e): render/ecology.ts adapter (fine = drawn ground level from surface.ts; wood forest/taiga/jungle, rock mountain), kinds reeds / log (snag stand-in) / boulder / mossrock / icerock / scree merged into props.ts, engine run over the whole map and clipped per chunk so chunks match; tilt/sink not drawn yet. Models worth making: fallen log + stump, scree spread. Awaiting Ben's look |
+| 4 fx + react | package half done Dec 16 2026 (fa7d065): core wind (`WIND`, `windGust`, `windFrom`, `nightFactor`); `/fx` swayMaterial/swayDepth (chainable patches, shared uniforms), createLightRig (glows + pools + fixed PointLight pool; update(focus, night, t)), createSmoke, capDirectLight, chainPatch; `/react` useSway, useFxClock, `<LightRig>`, `<Smoke>`. Parity with Starfall on shader text, wind, 5 frames of lights and smoke; 48 tests. Root package-lock.json not committed (mixed with other sessions' changes). Starfall's cloud shadows stay in Starfall. Tome half: in progress |
+| 5 motes + audio | package half done Dec 16 2026: core flow field + createMoteField (exact Stillfall parity, 2 seeds × 3 weathers), fx createMotes, react `<Motes>`, `/audio` createAmbienceMix (exact parity with Starfall's ambience gains); 75 tests. Tome half: next |
 | 6 Starfall switches | not started |
