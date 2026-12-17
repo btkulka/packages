@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dist = fileURLToPath(new URL(".", import.meta.url));
-const PURE = ["core", "paths"];
+const PURE = ["core", "paths", "place"];
 
 for (const dir of PURE) {
   test(`${dir} imports nothing outside the engine`, () => {

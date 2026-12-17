@@ -28,6 +28,11 @@
       "types": "./dist/esm/paths/index.d.ts",
       "import": "./dist/esm/paths/index.js",
       "require": "./dist/cjs/paths/index.js"
+    },
+    "./place": {
+      "types": "./dist/esm/place/index.d.ts",
+      "import": "./dist/esm/place/index.js",
+      "require": "./dist/cjs/place/index.js"
     }
   },
   "files": [
