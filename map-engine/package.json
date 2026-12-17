@@ -33,6 +33,16 @@
       "types": "./dist/esm/place/index.d.ts",
       "import": "./dist/esm/place/index.js",
       "require": "./dist/cjs/place/index.js"
+    },
+    "./fx": {
+      "types": "./dist/esm/fx/index.d.ts",
+      "import": "./dist/esm/fx/index.js",
+      "require": "./dist/cjs/fx/index.js"
+    },
+    "./react": {
+      "types": "./dist/esm/react/index.d.ts",
+      "import": "./dist/esm/react/index.js",
+      "require": "./dist/cjs/react/index.js"
     }
   },
   "files": [
@@ -50,8 +60,26 @@
     "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
     "prepublishOnly": "npm run build"
   },
+  "peerDependencies": {
+    "three": "^0.187.0",
+    "react": ">=18",
+    "@react-three/fiber": ">=8"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "@react-three/fiber": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@react-three/fiber": "^9.8.2",
     "@types/node": "^22.0.0",
+    "@types/react": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "react": "^19.2.5",
+    "three": "^0.187.0",
     "typescript": "^5.9.3"
   }
 }

@@ -15,9 +15,14 @@ always gives the same answer, on every client.
 | `@btkulka/map-engine` / `/core` | The grid (`Step`, `Side`, `tileKey`, `nearestFirst`, `chebyshev`), `MinHeap`, seeded `hash`, `valueNoise`, `seedShift`, `smoothstep` | no |
 | `@btkulka/map-engine/paths` | The path network, stairs and bridges, walkways | no |
 | `@btkulka/map-engine/place` | Ecology prop placement, the village field and village dressing | no |
+| `@btkulka/map-engine/fx` | Wind sway patched into any material (and its shadow), the light rig (glows, ground pools, a fixed pool of real lights), chimney smoke, the character light cap, `chainPatch` | yes (peer `three` ^0.187) |
+| `@btkulka/map-engine/react` | `useSway`, `useFxClock`, `<LightRig>`, `<Smoke>` over `fx` for @react-three/fiber | yes (optional peers `react` ≥ 18, `@react-three/fiber` ≥ 8) |
 
-Planned (see CLAUDE.md): `/fx` (wind sway, light rig, smoke, motes), `/react` (R3F wrappers), `/audio` (ambience
-weights).
+`core` also holds the wind: `WIND` / `windPhase` (Starfall's 2D ripple), `windGust(x, z, t)` (0 calm … 1 full gust,
+the field the sway shader reads, from the same `GUST` constants), `windSwing`, `windAt` (into a reused sample),
+`windFrom(dx, dy)`, and `nightFactor(dayPhase)` (Starfall's dawn and dusk).
+
+Planned (see CLAUDE.md): motes, `/audio` (ambience weights).
 
 ## Paths
 
@@ -101,6 +106,76 @@ footprints, kinds, { roles })` dresses each village that has a `home`: a `heart`
 doors, `junction` posts at forks, a `farm` corner and a `waterside` piece. `keep`, `wild`, `occludes`, `hub`,
 `hubClear` are the app's hooks (Starfall passes its villager's walk, forest, its idol view cone, the idol, 4).
 
+## Fx
+
+three.js effects; `three` is a peer. Nothing here draws art: models, textures and palettes stay in the app, and every
+look-setting has Starfall's value as its default.
+
+**Sway.** `swayMaterial(material, strength, band?)` patches any material's vertex shader (toon, standard, lambert,
+phong, basic) so it leans downwind and swings as gusts cross the map, more the higher a vertex stands on its model
+(`band`: where on the normalised model, base 0 top ≈ 1, it fades in and reaches full; default `[0.08, 0.9]`).
+`strength` is the lean at the top in the model's own units (an instance's scale multiplies it). `swayDepth(strength,
+band?)` is a `MeshDepthMaterial` with the same motion for `mesh.customDepthMaterial`, so shadows sway too. Every patch
+goes in through `chainPatch`: it runs after the material's existing `onBeforeCompile` and keys the program
+`<previous key>|fx-sway`, so an app's own patch (Tome's cloud shade, its prop patterns) keeps working. Set your own
+`onBeforeCompile` / `customProgramCacheKey` first, then sway (assigning `onBeforeCompile` later replaces the chain).
+A second call updates strength and band; the returned handle's `strength.value` / `band.value` can change any time and
+`undo()` takes the patch out. All swayed materials share one `Fx`'s uniforms (`FX` by default, or `createFx({ wind
+})`): tick it once a frame with `updateFx(dt)` / `fx.update(dt)`, or `fx.setTime(seconds)`; `fx.setWind`,
+`fx.setSwayScale(0)` for still air. Nothing is allocated per frame. `capDirectLight(material, knee = 0.85)` /
+`capDirectLights(root)` cap the direct light a character takes so a lamp beside it can't bleach it white.
+
+**Light rig.** `createLightRig({ scene, sources, realLights = 6, shadowLights = 0, range = 5, ... })` gives every
+`LightSource` (`{ pos, color, radius, intensity?, kind?, ground?, glow?, range?, shadow? }`) an additive glow (one
+`Points`) and a pool of light on the ground (one `InstancedMesh`), and hands a fixed pool of PointLights to the sources
+nearest the focus each `update(focus, night, timeSeconds?)` (ties by index, so every client agrees). The PointLights are
+made once; `setSources` swaps sources without touching them, so materials never recompile. `kind` picks a level
+function (`DEFAULT_LEVELS`: `flame` flickers and is off by day, `window` a steadier flame, `crystal` pulses and glows
+faintly all day, `eye`); pass `levels` for your own. Gains (`poolGain` 0.13, `glowGain` 0.55, `lightGain` 0.26),
+`groundAt(x, z)` for pools without a `ground`, `texture`, `shadowReach`, `decay` are options. `rig.lights`,
+`rig.glows`, `rig.pools`, `rig.counts`, `rig.dispose()`.
+
+**Smoke.** `createSmoke(scene, emitters, { wind, puffs, life, rise, drift, dayColor, nightColor, texture, camera })`
+→ one `InstancedMesh` of camera-facing puff cards per call (emitters × puffs instances, fixed), drifting with the wind,
+darkening with `night`: `update(dt, night, camera?)`, `dispose()`. Without a DOM (tests, workers) the puff is drawn into a
+`DataTexture`; pass `texture` for your own.
+
+Starfall (plain three):
+
+```ts
+import { swayMaterial, swayDepth, updateFx, createLightRig, createSmoke } from "@btkulka/map-engine/fx";
+import { nightFactor } from "@btkulka/map-engine";
+
+swayMaterial(oakCrown.material, 0.12);
+oakCrown.customDepthMaterial = swayDepth(0.12);
+const rig = createLightRig({ scene, sources: lamps, shadowLights: 2 }); // lamps: { pos, color, radius, intensity, kind }
+const smoke = createSmoke(scene, chimneyTops);
+renderer.setAnimationLoop(() => {
+  const n = nightFactor(dayPhase);
+  updateFx(dt);
+  rig.update(controls.target, n, clock.elapsedTime);
+  smoke?.update(dt, n, camera);
+});
+```
+
+## React
+
+Thin @react-three/fiber wrappers (both optional peers): each makes its fx object, ticks it in `useFrame` and disposes
+it on unmount. `useSway(material, strength, band?, fx?)` (also keeps the wind clock on the frame's elapsed time;
+`useFxClock(fx?)` alone does just that), `<LightRig sources focus? night ...rigOptions />` (focus defaults to the
+controls' target, else the camera; `night` may be a number or a getter read every frame; the rig is rebuilt only when
+`realLights` / `shadowLights` change), `<Smoke emitters night visible? ...smokeOptions />` (faces `state.camera`).
+
+Tome (R3F):
+
+```tsx
+import { useSway, LightRig, Smoke } from "@btkulka/map-engine/react";
+
+useSway(treeMaterial, 0.08, [0.15, 0.9]);
+<LightRig sources={settlementLights} night={() => propUniforms.uNightGlow.value} realLights={4} />
+<Smoke emitters={chimneys} night={() => propUniforms.uNightGlow.value} />
+```
+
 ## Tests
 
 `npm test`. `fixtures/starfall-seed-*.json` are Starfall's real starter networks for three seeds, made by
@@ -108,5 +183,9 @@ doors, `junction` posts at forks, a `farm` corner and a `waterside` piece. `keep
 the engine must lay them exactly. `fixtures/starfall-props-seed-*.json` (from `fixtures/dump-starfall-props.mts`, run the
 same way) are Starfall's real `propsForRegion(40)` and `villageProps` for those seeds with everything they read;
 `src/place/starfall.test.ts` holds the Starfall adapter (its kinds, rules, mixes and lumber-camp phase) and must place
-them exactly, in order. `purity.test.ts` fails if a renderer-free entry point imports anything outside the
+them exactly, in order. `fixtures/starfall-fx-seed-1.json` (from `fixtures/dump-starfall-fx.mts`, same way; it stubs the
+DOM) holds Starfall's `windPhase` samples, the shaders its `swayMaterial` / `swayDepth` / `capCharacterLight` produce,
+five frames of `placeSmoke` and five of `buildLights` (lanterns, crystals, the eye); `src/fx/fx.test.ts` must match
+them (shaders exactly, buffers to float precision) and runs every patch on fake shaders from three's `ShaderLib`
+(no WebGL). `purity.test.ts` fails if a renderer-free entry point imports anything outside the
 engine.
