@@ -163,8 +163,8 @@ A created task's id waits in `<out>/.meshy/<name>.json` until its files are writ
 ```
 
 ```
-npx meshy-3d --jobs jobs.json --out D:/source/toejam/pieces/skyline/models/meshy
-npx meshy-3d --jobs jobs.json --out D:/source/toejam/pieces/skyline/models/meshy --yes
+npx meshy-3d --jobs jobs.json --out D:/source/music/toejam/pieces/skyline/models/meshy
+npx meshy-3d --jobs jobs.json --out D:/source/music/toejam/pieces/skyline/models/meshy --yes
 ```
 
 ## Rigging and animation (docs.meshy.ai/api/rigging, /api/animation, read 2026-12-14)

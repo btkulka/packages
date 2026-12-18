@@ -170,8 +170,8 @@ A jobs file is an array (or `{ "jobs": [...] }`) of `{ name, prompt, negativePro
 ```
 
 ```
-npx gemini-video --jobs clips.json --out D:/source/toejam/pieces/<piece>/stand-ins --dry-run
-npx gemini-video --jobs clips.json --out D:/source/toejam/pieces/<piece>/stand-ins --yes
+npx gemini-video --jobs clips.json --out D:/source/music/toejam/pieces/<piece>/stand-ins --dry-run
+npx gemini-video --jobs clips.json --out D:/source/music/toejam/pieces/<piece>/stand-ins --yes
 ```
 
 ## Images (Nano Banana)

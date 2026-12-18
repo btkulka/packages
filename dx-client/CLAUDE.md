@@ -2,7 +2,7 @@
 
 A shared, browser-safe client for DX's Web API (getdx.com) for Ben's apps: who the token is with their team, teams, snapshots and a snapshot's DXI scores, and any other method by name, with the token passed in, and a Benhäus credential adapter (`package.json` › `benhaus.credential`). README.md is the reference.
 
-Built 2026-11-25 for Atlassian Hub (`D:/source/atlassian-hub`, Ben's work dashboard; Ben is on the DX team at Atlassian, which acquired DX). BPM lists it on its own (every folder in `D:/source/packages` with a package.json is a package there).
+Built 2026-11-25 for Atlassian Hub (`D:/source/clients/atlassian-hub`, Ben's work dashboard; Ben is on the DX team at Atlassian, which acquired DX). BPM lists it on its own (every folder in `D:/source/packages` with a package.json is a package there).
 
 ## Brief
 

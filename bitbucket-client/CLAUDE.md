@@ -2,7 +2,7 @@
 
 A shared, browser-safe Bitbucket Cloud REST 2.0 client for Ben's apps: who you are, repositories, pull requests, the ones you opened, your review queue, any other call, with the credentials passed in, and a Benhäus credential adapter (`package.json` › `benhaus.credential`). README.md is the reference.
 
-Built 2026-11-25 for Atlassian Hub (`D:/source/atlassian-hub`, Ben's work dashboard: live counts on link tiles). BPM lists it on its own (every folder in `D:/source/packages` with a package.json is a package there).
+Built 2026-11-25 for Atlassian Hub (`D:/source/clients/atlassian-hub`, Ben's work dashboard: live counts on link tiles). BPM lists it on its own (every folder in `D:/source/packages` with a package.json is a package there).
 
 ## Brief
 

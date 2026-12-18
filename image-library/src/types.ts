@@ -1,5 +1,5 @@
 // The library's shapes: what its calls take and answer (plain JSON, so they cross IPC and MCP as they are).
-// Paths are absolute with forward slashes and an upper-case drive letter: D:/source/toejam/pieces/money/concept/a.png.
+// Paths are absolute with forward slashes and an upper-case drive letter: D:/source/music/toejam/pieces/money/concept/a.png.
 
 export interface CollectionInfo {
   id: number;

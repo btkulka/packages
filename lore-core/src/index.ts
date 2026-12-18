@@ -5,7 +5,7 @@
  * store over a `data/lancedb` directory and run obscurity-gated lookups:
  *
  *   import { KnowledgeStore } from "@datrapscallion/lore-core";
- *   const store = await KnowledgeStore.open("D:/source/orson/data/lancedb");
+ *   const store = await KnowledgeStore.open("D:/source/games/orson/data/lancedb");
  *   const hits = await store.narratorLookup({ query: "the Shrine", k: 5 });
  *
  * Defaults to Claude mode (no embedding endpoint — reads rank by obscurity).

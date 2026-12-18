@@ -126,4 +126,4 @@ Only what a dashboard reads is here, plus `request` for the rest. Not covered: c
 
 ## Consumers
 
-- **Atlassian Hub** (`D:/source/atlassian-hub`, Ben's work dashboard): the Jira tile's assigned-issue count (next).
+- **Atlassian Hub** (`D:/source/clients/atlassian-hub`, Ben's work dashboard): the Jira tile's assigned-issue count (next).

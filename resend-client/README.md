@@ -147,7 +147,7 @@ Every failure is a `ResendError` (an `HttpError` from http-kit, so `status`, `bo
 
 ## First consumer: nhi-dash
 
-nhi-dash (`D:/source/nhi-dashboard`, CommonJS) uses it for the NHI fan list, sent as broadcasts from nhi-dj.com. nhi-dash is local and can't host an unsubscribe page, which is why every broadcast carries `RESEND_UNSUBSCRIBE_URL` and Resend's hosted page does the work. To wire it:
+nhi-dash (`D:/source/music/nhi/nhi-dashboard`, CommonJS) uses it for the NHI fan list, sent as broadcasts from nhi-dj.com. nhi-dash is local and can't host an unsubscribe page, which is why every broadcast carries `RESEND_UNSUBSCRIBE_URL` and Resend's hosted page does the work. To wire it:
 
 1. `package.json`: `"@btkulka/resend-client": "file:../packages/resend-client"` and `"@btkulka/benhaus-client": "file:../packages/benhaus-client"`, then `npm install`.
 2. Add the credential `resend/nhi` (field `apiKey`, a full-access key) in Benhäus Settings › Credentials, or `RESEND_API_KEY` in the environment. Load it as in "The key" above (`require` works too) and make one client for the app.

@@ -2,7 +2,7 @@
 
 A shared, browser-safe GitHub REST client for Ben's apps: who the token is, issue and pull request search and counts, notifications and the unread count, any other call, and the github.com addresses for the same lists, with the token passed in, and a Benhäus credential adapter (`package.json` › `benhaus.credential`). README.md is the reference.
 
-Built 2026-11-25 for Atlassian Hub (`D:/source/atlassian-hub`, Ben's work dashboard: live counts on link tiles). BPM lists it on its own (every folder in `D:/source/packages` with a package.json is a package there).
+Built 2026-11-25 for Atlassian Hub (`D:/source/clients/atlassian-hub`, Ben's work dashboard: live counts on link tiles). BPM lists it on its own (every folder in `D:/source/packages` with a package.json is a package there).
 
 ## Brief
 

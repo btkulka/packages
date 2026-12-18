@@ -129,4 +129,4 @@ Only what Atlassian Hub needs now, plus `request` for the rest. Not covered: Gra
 
 ## Consumers
 
-- **Atlassian Hub** (`D:/source/atlassian-hub`), next: review and pull request counts on its GitHub tile, the unread notification count, and the tile links from `githubSearchUrl` and `githubNotificationsUrl`.
+- **Atlassian Hub** (`D:/source/clients/atlassian-hub`), next: review and pull request counts on its GitHub tile, the unread notification count, and the tile links from `githubSearchUrl` and `githubNotificationsUrl`.

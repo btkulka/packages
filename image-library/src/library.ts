@@ -206,7 +206,7 @@ export type SqliteDriver = typeof DatabaseSync;
 
 /**
  * Opens (and creates or migrates) a library file. `driver` is node:sqlite's DatabaseSync:
- * `openLibrary(DatabaseSync, "D:/source/gallery/data/gallery.db")`.
+ * `openLibrary(DatabaseSync, "D:/source/utilities/gallery/data/gallery.db")`.
  */
 /**
  * `busyTimeout`: how long a statement waits for another connection's lock, in ms (sqlite-store's default,

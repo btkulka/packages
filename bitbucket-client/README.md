@@ -119,4 +119,4 @@ Only what a dashboard reads is here, plus `request` for the rest. Not covered: w
 
 ## Consumers
 
-- **Atlassian Hub** (`D:/source/atlassian-hub`, Ben's work dashboard): the Bitbucket tile's review queue and authored pull requests (next).
+- **Atlassian Hub** (`D:/source/clients/atlassian-hub`, Ben's work dashboard): the Bitbucket tile's review queue and authored pull requests (next).

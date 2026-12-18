@@ -13,7 +13,7 @@ A library of images, videos and 3D models on disk, kept in one SQLite file. It h
 - videos as items too: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, with ffprobe's facts (length, frame size, upright for a rotated phone clip, frame rate, video and audio codecs, bitrate, container) and an ffmpeg frame for the thumbnail, both through `@btkulka/media-kit` (no ffprobe: the video still comes in, its facts blank and `error` saying why). A `<name>.json` beside a video is read like a picture's;
 - 3D models as items too: `.glb`, `.gltf`, `.obj`, and sets of OBJ parts named in a `<name>.json` (TRELLIS colour groups, Blender exports), with their triangles, vertices, textures (sizes and what they're for), vertex colours, size and parts, the concept image each came from (trellis-client's `<name>.meta.json` names it, or they share a name), and the files that go with a model when it moves or is deleted. A set's parts are one model, not one each.
 
-Several processes can share the file (WAL). Gallery runs this way: Benhäus's Gallery page holds the library, watching the folders and drawing thumbnails, while Gallery's MCP server (`D:/source/gallery`) gives Claude the same file. Each one notices the other's writes through `dataVersion()`, and reads which items they changed from the file's change log (`changesSince`).
+Several processes can share the file (WAL). Gallery runs this way: Benhäus's Gallery page holds the library, watching the folders and drawing thumbnails, while Gallery's MCP server (`D:/source/utilities/gallery`) gives Claude the same file. Each one notices the other's writes through `dataVersion()`, and reads which items they changed from the file's change log (`changesSince`).
 
 It never imports a driver or Electron. The app hands in node:sqlite's `DatabaseSync`, and for thumbnails, Electron's `nativeImage`. Built on `@btkulka/sqlite-store` and `@btkulka/media-kit` (which finds ffmpeg and ffprobe). ESM and CommonJS. Node 22.13+ (node:sqlite unflagged).
 
@@ -25,9 +25,9 @@ It never imports a driver or Electron. The app hands in node:sqlite's `DatabaseS
 import { DatabaseSync } from "node:sqlite";
 import { markdownImages, openLibrary } from "@btkulka/image-library";
 
-const lib = openLibrary(DatabaseSync, "D:/source/gallery/data/gallery.db");
+const lib = openLibrary(DatabaseSync, "D:/source/utilities/gallery/data/gallery.db");
 const art = lib.ensureCollectionPath("toejam > Money Warehouse > Concept art");
-const w = lib.addWatch({ folder: "D:/source/toejam/pieces/money/concept", collectionId: art.id });
+const w = lib.addWatch({ folder: "D:/source/music/toejam/pieces/money/concept", collectionId: art.id });
 await lib.scanWatch(w.id);                                   // { seen, added, updated, missing, errors }
 const { items } = lib.search({ text: "uplight model:pro", collectionId: art.id, limit: 8 });
 markdownImages(items);                                       // the carousel lines
@@ -111,7 +111,7 @@ Versions of one thing shown as one item: a model's textured and untextured meshe
 
 ## Replaces
 
-New with Gallery (2026-11-18). Gallery's first cut had this code in `D:/source/gallery/src/core` and `src/main/{watchers,thumbs}.ts`; those were deleted when it moved here. No other app had an image library.
+New with Gallery (2026-11-18). Gallery's first cut had this code in `D:/source/utilities/gallery/src/core` and `src/main/{watchers,thumbs}.ts`; those were deleted when it moved here. No other app had an image library.
 
 ## Working on it
 

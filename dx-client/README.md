@@ -142,4 +142,4 @@ Only what Atlassian Hub needs now, plus `call` for the rest. Not covered with th
 
 ## Consumers
 
-- **Atlassian Hub** (`D:/source/atlassian-hub`), next: the DX tile, with Ben's team from `whoami` and its DXI score from the latest snapshot.
+- **Atlassian Hub** (`D:/source/clients/atlassian-hub`), next: the DX tile, with Ben's team from `whoami` and its DXI score from the latest snapshot.

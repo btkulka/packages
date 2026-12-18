@@ -123,5 +123,5 @@ Only what Honeycomber and Orange Friction call is here. Not covered: number look
 
 ## Consumers
 
-- **Honeycomber** (`D:/source/honeycomber`, a Node service under tsx): `src/sms/twilio.ts` is its `.env` config (`twilioFromEnv`, `hasTwilioAuth`) and the `SmsTransport` the outbox and the poller use (`messages.send`, `messages.inbound`); `src/api.ts` checks the webhook with `validTwilioSignature`; `src/outbox.ts` reads `TwilioError`'s `code` (21610) and `status`.
-- **Orange Friction** (`D:/source/orange-friction`, Electron): `src/main/twilio.ts` reads the SID and token from its settings and maps `messages.list`, `messages.thread`, `messages.send`, `calls.list` and `account.get` to its IPC shapes, with `attempts: 1` and its own wording for errors.
+- **Honeycomber** (`D:/source/music/honeycomber`, a Node service under tsx): `src/sms/twilio.ts` is its `.env` config (`twilioFromEnv`, `hasTwilioAuth`) and the `SmsTransport` the outbox and the poller use (`messages.send`, `messages.inbound`); `src/api.ts` checks the webhook with `validTwilioSignature`; `src/outbox.ts` reads `TwilioError`'s `code` (21610) and `status`.
+- **Orange Friction** (`D:/source/clients/orange-friction`, Electron): `src/main/twilio.ts` reads the SID and token from its settings and maps `messages.list`, `messages.thread`, `messages.send`, `calls.list` and `account.get` to its IPC shapes, with `attempts: 1` and its own wording for errors.
