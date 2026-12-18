@@ -1,16 +1,20 @@
 import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Server as Listener } from "node:net";
 import { extname, join, normalize } from "node:path";
+import type { Duplex } from "node:stream";
 import { freePort } from "@btkulka/proc-kit";
 import { appHosts, hostsAreDefault, tailscaleAddresses } from "./hosts.js";
 import { isCrossSiteWrite, json } from "./http.js";
 import type { Logger } from "./log.js";
+import { serveBoth, tailnetCert, type Dual, type TailnetCert } from "./tls.js";
 
 // One process on the app's port: its JSON API under /api, and its page. In dev, Vite runs in middleware mode
 // on the same port (hot reload shares the server); in production the built dist/ is served. It listens on each
 // address appHosts gives (this machine and its Tailscale address): one server per address, all with the same
-// handler, Vite's live-reload socket answered by the first.
+// handler, Vite's live-reload socket answered by the first. With `https: "tailscale"` each address but this
+// machine's own answers HTTPS too, on the same port, with Tailscale's certificate for its MagicDNS name (tls.ts).
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => unknown;
 
@@ -47,10 +51,18 @@ export interface StartAppOptions {
   freeFirst?: boolean;
   /** Exit the process after a signal closes it. Default true. */
   exitOnSignal?: boolean;
+  /**
+   * "tailscale": HTTPS as well as HTTP on the same port at every address but loopback, with Tailscale's certificate
+   * for this machine's MagicDNS name (https://<name>.<tailnet>.ts.net:<port>), so a phone's page gets a secure context
+   * (a service worker). Plain HTTP until Tailscale gives the certificate (HTTPS certificates enabled for the tailnet);
+   * asked again every ten minutes until it does, then daily.
+   */
+  https?: "tailscale";
 }
 
 export interface RunningApp {
-  servers: Server[];
+  /** What listens at each address (an HTTP server, or with `https` the listener answering both). */
+  servers: Listener[];
   /** The addresses it ended up listening on. */
   hosts: string[];
   close(): Promise<void>;
@@ -96,7 +108,7 @@ export function distHandler(distDir: string): (req: IncomingMessage, res: Server
   };
 }
 
-function listenOne(server: Server, port: number, host: string, log: Logger, retries = 20, quiet = false): Promise<boolean> {
+function listenOne(server: Listener, port: number, host: string, log: Logger, retries = 20, quiet = false): Promise<boolean> {
   return new Promise((resolve) => {
     let attempts = 0;
     const onError = (e: NodeJS.ErrnoException) => {
@@ -148,12 +160,22 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
   };
 
   const hosts = o.hosts ?? appHosts();
-  const servers: Server[] = [];
+  const servers: Listener[] = [];
   const primary = createServer(handler);
-  // A second address's live-reload socket goes to the first server, where Vite listens for it.
-  const secondary = () => {
+  let primaryUsed = false;
+  // Tailscale is asked for its certificate once there's a tailnet address to serve it at.
+  let tls: ReturnType<typeof tailnetHttps> | undefined;
+  // Another address's live-reload socket goes to the first server, where Vite listens for it (it needn't be listening).
+  const toPrimary = (req: IncomingMessage, socket: Duplex, head: Buffer) => primary.emit("upgrade", req, socket, head);
+  /** The server for an address: HTTP and HTTPS at a tailnet one when that's wanted, else HTTP (the first is Vite's). */
+  const serverFor = (host: string): Listener => {
+    if (o.https === "tailscale" && !LOOPBACK.has(host)) return (tls ??= tailnetHttps(o.name, port, log)).dual(handler, toPrimary);
+    if (!primaryUsed) {
+      primaryUsed = true;
+      return primary;
+    }
     const s = createServer(handler);
-    s.on("upgrade", (req, socket, head) => primary.emit("upgrade", req, socket, head));
+    s.on("upgrade", toPrimary);
     return s;
   };
 
@@ -166,7 +188,8 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
       configFile: false,
       root: o.root,
       plugins: o.dev.plugins,
-      server: { middlewareMode: true, hmr: { server: primary } },
+      // The tailnet's names (https://<name>.<tailnet>.ts.net) as well as addresses: Vite turns other hosts away.
+      server: { middlewareMode: true, hmr: { server: primary }, allowedHosts: [".ts.net"] },
       appType: "spa",
       customLogger: {
         info: (m: string) => log.info(m),
@@ -192,11 +215,11 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
 
   const listening: string[] = [];
   for (const host of hosts) {
-    const s = servers.length ? secondary() : primary;
+    const s = serverFor(host);
     if (await listenOne(s, port, host, log)) {
       servers.push(s);
       listening.push(host);
-    }
+    } else tls?.drop(s);
   }
   if (!servers.length) {
     log.error(`${o.name} could not listen on :${port} at ${hosts.join(", ")}.`);
@@ -216,12 +239,12 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
       ? setInterval(async () => {
           for (const ip of tailscaleAddresses()) {
             if (listening.includes(ip)) continue;
-            const s = secondary();
+            const s = serverFor(ip);
             if (await listenOne(s, port, ip, log, 0, tried.has(ip))) {
               servers.push(s);
               listening.push(ip);
               log.info(`${o.name} now also on ${url(ip)} (Tailscale)`);
-            }
+            } else tls?.drop(s);
             tried.add(ip);
           }
         }, 60_000)
@@ -232,9 +255,11 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
   const close = () =>
     (closing ??= (async () => {
       if (watch) clearInterval(watch);
+      tls?.stop();
       for (const s of servers) {
+        if (tls?.close(s)) continue;
         s.close();
-        s.closeAllConnections?.();
+        (s as Server).closeAllConnections?.();
       }
       await closeVite?.().catch(() => undefined);
       try {
@@ -255,4 +280,63 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
     process.on("SIGBREAK", () => stop("SIGBREAK"));
   }
   return { servers, hosts: listening, close };
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+const TEN_MINUTES = 10 * 60_000;
+const DAY = 24 * 3600_000;
+
+/**
+ * Tailscale's certificate for the app's HTTPS: asked for at once (until it comes, the duals answer plain HTTP only),
+ * then daily, or every ten minutes while something is in the way; each new one reaches every dual. What's in the way
+ * is logged once, and again only when it changes.
+ */
+function tailnetHttps(name: string, port: number, log: Logger) {
+  const duals = new Map<Listener, Dual>();
+  let current: TailnetCert | undefined;
+  let said = "";
+  let timer: NodeJS.Timeout | undefined;
+  let stopped = false;
+  const check = async () => {
+    const got = await tailnetCert().catch((e: unknown) => `Couldn't get Tailscale's certificate: ${(e as Error).message}`);
+    if (stopped) return;
+    if (typeof got === "string") {
+      if (got !== said) log.info(`${name}: no HTTPS on the tailnet yet. ${got}`);
+      said = got;
+    } else {
+      said = "";
+      if (current?.fingerprint !== got.fingerprint) {
+        current = got;
+        for (const d of duals.values()) d.setCertificate(got);
+        log.info(`${name} also on https://${got.host}:${port} (certificate until ${got.expires.slice(0, 10)})`);
+      }
+    }
+    timer = setTimeout(() => void check(), typeof got === "string" ? TEN_MINUTES : DAY);
+    timer.unref();
+  };
+  void check();
+  return {
+    dual(onRequest: (req: IncomingMessage, res: ServerResponse) => unknown, onUpgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => void): Listener {
+      const d = serveBoth(onRequest, onUpgrade, current);
+      duals.set(d.net, d);
+      return d.net;
+    },
+    /** One that couldn't listen. */
+    drop(s: Listener) {
+      duals.get(s)?.close();
+      duals.delete(s);
+    },
+    /** Closes it when it's a dual; false when it isn't one. */
+    close(s: Listener): boolean {
+      const d = duals.get(s);
+      if (!d) return false;
+      d.close();
+      duals.delete(s);
+      return true;
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
 }

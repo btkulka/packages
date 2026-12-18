@@ -3,3 +3,5 @@ export { HttpError, httpError, idParam, isCrossSiteWrite, json, num, readBody, r
 export { fileLog, type Logger } from "./log.js";
 export { attachToRunning, runningInstance, type Health } from "./running.js";
 export { distHandler, startApp, type RunningApp, type StartAppOptions, type ViteLike } from "./serve.js";
+export { certDomain, certFailure, certFor, serveBoth, splitPem, tailnetCert, tailscaleExe, type Dual, type TailnetCert } from "./tls.js";
+export { defineAppConfig, type AppConfig, type AppConfigOptions } from "./config.js";
