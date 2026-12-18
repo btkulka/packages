@@ -39,3 +39,23 @@ await serveOrAttach({
 - **Files** (resumes, artwork) aren't in the database: `mirrorFolder({ local, app, name })` keeps a folder the same through `<sync>/<app>/<name>`, copying whatever is missing or newer each way (times kept) and never deleting. Call it before serving and after the app adds a file.
 - Virtual tables (FTS) aren't carried yet: `dumpDatabase` refuses them by name.
 - Works on a better-sqlite3 `Database` or a node:sqlite `DatabaseSync`; the app hands its driver in, the package imports neither.
+
+## The sync routes and the Benhäus notice
+
+Every synced app serves the same two routes and posts the same notice; they live here.
+
+```ts
+import { createBenhausClient } from "@btkulka/benhaus-client";
+import { benhausConflictNotice, createDataSync, syncRoutes } from "@btkulka/data-sync";
+
+export const sync = createDataSync({
+  app: "habit-tracker", dbPath, driver: DatabaseSync, schemaVersion: MIGRATIONS.length, log: (l) => log.info(l),
+  notify: benhausConflictNotice({ benhaus: createBenhausClient({ timeoutMs: 5000 }), name: "Habit Tracker", app: "habit-tracker", warn: log.warn }),
+});
+
+syncRoutes(router, { sync, db, enabled: config.sync, offMessage: "Sync is off for this server (HABITS_DB or PORT is overridden)." });
+```
+
+- **`syncRoutes(router, options)`** adds `GET /api/sync` (`{ enabled, ...sync.status(db) }`; just `{ enabled: false }` when off) and `POST /api/sync/resolve { keep: "local" | "remote" }` (`{ restart, status }`: "local" pushes this machine's data now, "remote" takes the other machine's at the next start, so the app restarts) to an `@btkulka/app-server` router. Off, a resolve answers 409 with `offMessage`; any other `keep` is a 400. `db` may be a getter; `path` moves them off `/api/sync`. The router is typed structurally (`RouterLike`), so this package imports neither app-server nor anything else.
+- **`syncHandler(options)`** is the same as a `(req, res) => Promise<boolean>`, for an app that answers sync before its own API: `const syncApi = syncHandler({ sync, db, enabled })`, then `api: async (req, res) => (await syncApi(req, res)) || api(req, res)`.
+- **`benhausConflictNotice({ benhaus, name, app, noun?, vertical?, warn? })`** is `createDataSync`'s `notify`: a Benhäus notice that needs Ben, "<name>: choose whose <noun> to keep" (noun "data" by default, Gourmet Guru's is "kitchen"), the sync's message as its detail, opening `tool:<app>`, in the personal vertical unless told. `benhaus` is the app's benhaus-client (anything with its `notify`); a notice that can't be posted is logged with `warn`, never thrown.

@@ -40,3 +40,13 @@ export {
   type ServeOrAttach,
   type ServeOrAttachOptions,
 } from "./attach.js";
+export {
+  benhausConflictNotice,
+  syncHandler,
+  syncRoutes,
+  type BenhausNotifier,
+  type ConflictNoticeOptions,
+  type ResolveAnswer,
+  type RouterLike,
+  type SyncRoutesOptions,
+} from "./routes.js";
