@@ -1,7 +1,7 @@
 # map-engine
 
-One map engine for Ben's 3D map apps (`@btkulka/map-engine`): Starfall's v2 world (`D:/source/starfall/src/v2`)
-and Tome's world and battle maps (`D:/source/dnd/notion-tome-adventures/src/features/maps`). It decides where
+One map engine for Ben's 3D map apps (`@btkulka/map-engine`): Starfall's v2 world (`D:/source/games/starfall/src/v2`)
+and Tome's world and battle maps (`D:/source/games/dnd/notion-tome-adventures/src/features/maps`). It decides where
 things go and how they move; each app keeps how they look.
 
 **Status (Dec 16 2026): all six waves built.** The engine has `core`, `paths`, `place`, `fx`, `react`, `audio`;
@@ -133,9 +133,9 @@ One wave per chat. Each ends with tests green in the package and the adopting ap
 ## Rules for whoever builds this
 
 - **Starfall's tree is shared and dirty** (~195 changed files, other sessions live). Read from it; never edit,
-  stash or stage there until wave 6, and then follow `D:/source/starfall/CLAUDE.md` (never `git stash`, never
+  stash or stage there until wave 6, and then follow `D:/source/games/starfall/CLAUDE.md` (never `git stash`, never
   bare `npx vitest run`, `git add <paths>` only). For a clean copy of a file use `git show HEAD:<path>`.
-- **Tome's machine rules hold** (`D:/source/dnd/notion-tome-adventures/CLAUDE.md`): one heavy job at a time,
+- **Tome's machine rules hold** (`D:/source/games/dnd/notion-tome-adventures/CLAUDE.md`): one heavy job at a time,
   look in Ben's real Chrome, no headless WebGL without asking.
 - **Determinism is the contract.** Same `MapView` + seed, same output on every client (Tome renders on several).
   No `Math.random`, no iteration over unordered sets where order matters.

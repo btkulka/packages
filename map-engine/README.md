@@ -16,7 +16,7 @@ plus `"react", "react-dom", "@react-three/fiber"` before using `/react`.
 
 | Entry point | What | three.js |
 |---|---|---|
-| `@btkulka/map-engine` / `/core` | The grid (`Step`, `Side`, `tileKey`, `nearestFirst`, `chebyshev`), `MinHeap`, seeded `hash`, `valueNoise`, `seedShift`, `smoothstep`; the wind field (`WIND`, `windGust`, `windFrom`, `nightFactor`); the mote flow field (`valueNoise3`, `flowAngle`, `createMoteField`, `MOTE_PRESETS`) | no |
+| `@btkulka/map-engine` / `/core` | The grid (`Step`, `Side`, `tileKey`, `nearestFirst`, `chebyshev`), `MinHeap`, `IdHeap`, grid A* (`gridAStar`), seeded randomness (`mulberry32`, `fnv1a`, `seedFrom`, `hash2`, `createRng`, `pick`, `shuffle`, `range`, `int`…), seeded `hash`, `valueNoise`, `seedShift`, `smoothstep`; the wind field (`WIND`, `windGust`, `windFrom`, `nightFactor`); the mote flow field (`valueNoise3`, `flowAngle`, `createMoteField`, `MOTE_PRESETS`) | no |
 | `@btkulka/map-engine/paths` | The path network, stairs and bridges, walkways | no |
 | `@btkulka/map-engine/place` | Ecology prop placement, the village field and village dressing | no |
 | `@btkulka/map-engine/fx` | Wind sway patched into any material (and its shadow), the light rig (glows, ground pools, a fixed pool of real lights), chimney smoke, motes (`createMotes`: fireflies, snow, embers), the character light cap, `chainPatch` | yes (peer `three` ^0.187) |
@@ -27,6 +27,56 @@ plus `"react", "react-dom", "@react-three/fiber"` before using `/react`.
 the field the sway shader reads, from the same `GUST` constants), `windSwing`, `windAt` (into a reused sample),
 `windFrom(dx, dy)`, and `nightFactor(dayPhase)` (Starfall's dawn and dusk).
 
+
+## Randomness and A* (`core`)
+
+Renderer-free, from `@btkulka/map-engine/core` (or the root). Every value is bit-identical to the copies the apps had: `src/core/rng.test.ts` and `src/core/astar.test.ts` paste those copies in and compare.
+
+**Randomness** (`src/core/rng.ts`):
+
+| Signature | What |
+|---|---|
+| `mulberry32(seed: number): () => number` | [0, 1). The same sequence as every copy in Starfall and Tome. Also still exported through `flow.ts`. |
+| `fnv1a(s: string): number` | 32-bit FNV-1a over UTF-16 code units, unsigned (Starfall's). |
+| `seedFrom(...parts: (string \| number)[]): number` | `fnv1a(parts.join("\|"))`, so `seedFrom(charId, slot)` hashes the same string as Starfall's `idJitter`. |
+| `hash2(x, y, seed): number` | Tome's stateless per-tile hash to [0, 1). |
+| `randomSeed(): number` | Tome's fresh seed from Math.random, for a new map only. |
+| `range(rand, lo, hi)`, `int(rand, lo, hi)` (both ends), `expRange(rand, lo, hi)`, `gauss(rand)`, `chance(rand, p)` | Draws from any `Rand` (`() => number`). |
+| `pick(rand, list)`, `pickWeighted(rand, list, weight)`, `shuffle(rand, list)` | `pick` is `list[floor(rand() · length)]`. `shuffle` is Fisher–Yates on a copy. |
+| `createRng(seed: number \| string): Rng` | `{ next, range, int, expRange, gauss, chance, pick, shuffle }` bound to one generator. Starfall synth's `makeRng`, draw for draw. A string seed goes through `seedFrom`. |
+
+**A\*** (`src/core/astar.ts`): `gridAStar(opts): { path: Step[]; cost; expanded } | null`. The path runs from the start to the arrival tile. It returns null when nothing in reach arrives.
+
+| Option | Default | |
+|---|---|---|
+| `start`, `goal` | | `Step`s |
+| `cost(fx, fy, tx, ty, diagonal)` | | one step's cost; non-finite means blocked. The start tile is never checked |
+| `neighbors` | 8 | 4 or 8, in `NEIGHBORS_8` order |
+| `corners` | `"one-open"` | `"allow"` (any diagonal), `"one-open"` (not between two blocked tiles), `"both-open"` (no corner cutting) |
+| `heuristic` | octile (8), manhattan (4) | `"octile"`, `"chebyshev"`, `"manhattan"` (times `minStepCost`), or `(x, y, goal) => number` |
+| `minStepCost` | 1 | keeps the heuristic admissible |
+| `bounds` | unbounded | inclusive `{ minX, minY, maxX, maxY }`; start or goal outside it gives null |
+| `windowPad` | none | search only the start/goal box padded by this many tiles |
+| `arriveRadius` | 0 | Chebyshev distance from the goal that counts as arrived |
+| `maxExpanded` | Infinity | gives up with null past this |
+| `ties` | `"heap"` | `"fifo"`: an equal f pops the earlier push first |
+| `reopen` | false | true: a cheaper route reopens an expanded tile |
+
+Also: `octile(ax, ay, bx, by)`, and `IdHeap`, which is Tome's integer-id min-heap with the same sift order (`pop()` gives undefined when empty).
+
+Moving the apps over (phase 2):
+
+| App file | Becomes | Differences |
+|---|---|---|
+| Starfall `src/render/Stillfall.ts`, `Skybox.ts`, `src/ui/overlay/sceneAmbience.ts`: local `mulberry32` | `import { mulberry32 } from "@btkulka/map-engine/core"` | none |
+| Starfall `tools/gen-tiles.mjs`, `gen-scatter.mjs`: local `mulberry32` | same import (needs the built `dist`) | none |
+| Starfall `tools/ambient/synth.mjs` `makeRng(seed)` | `createRng(seed)` | same draws; the bound object also has `chance` and `shuffle` |
+| Starfall `src/data/promptBuilder.ts`, `emotiveSymbols.ts`: local `fnv1a` | `fnv1a` (or `seedFrom(a, b)` for `` `${a}\|${b}` ``) | none |
+| Starfall `src/world/pathfind.ts` `findPath(start, goal, walk, o)` | `gridAStar({ start, goal, cost: (_x, _y, tx, ty) => walk(tx, ty) ? 1 : Infinity, corners: "allow", heuristic: "chebyshev", ties: "fifo", reopen: true, windowPad: o.windowPad ?? 16, maxExpanded: o.maxExpanded ?? 4096, arriveRadius: o.arriveRadius ?? 0 })?.path.slice(1) ?? null` | identical paths (400 random worlds); keep `findPath` as that one-line wrapper |
+| Tome `src/features/maps/gen/prng.ts` | `mulberry32`, `hash2`, `randomSeed` | none; the file can re-export them |
+| Tome `gen/heap.ts` `MinHeap` | `IdHeap` | the name only |
+| Tome `gen/pathfind.ts` `aStar({ width, height, start: [x, y], goal, stepCost(from, to, diag), minStepCost, diagonals })` | `gridAStar({ start: { x, y }, goal, bounds: { minX: 0, minY: 0, maxX: width - 1, maxY: height - 1 }, neighbors: diagonals === false ? 4 : 8, heuristic: "octile", minStepCost, cost: (fx, fy, tx, ty, d) => stepCost(fy * width + fx, ty * width + tx, d) })` | identical paths and costs (500 random grids). Paths are `Step`s rather than `[x, y]`, so map them back or keep `aStar` as a wrapper. `NEIGHBORS_8` is `readonly`. `edgeKey` / `collectEdges` stay in Tome |
+| Tome `names.ts` `pick(list, rand)` | `pick(rand, list)` | the argument order |
 
 ## Paths
 
@@ -216,4 +266,4 @@ DOM) holds Starfall's `windPhase` samples, the shaders its `swayMaterial` / `swa
 five frames of `placeSmoke` and five of `buildLights` (lanterns, crystals, the eye); `src/fx/fx.test.ts` must match
 them (shaders exactly, buffers to float precision) and runs every patch on fake shaders from three's `ShaderLib`
 (no WebGL). `purity.test.ts` fails if a renderer-free entry point imports anything outside the
-engine.
+engine. `src/core/rng.test.ts` and `src/core/astar.test.ts` hold verbatim copies of Starfall's and Tome's `mulberry32`, `makeRng`, `fnv1a`, `hash2`, `MinHeap`, `aStar` and `findPath`, and require the engine to match them draw for draw and path for path (ties included) on hundreds of seeded random grids.

@@ -17,6 +17,8 @@
  *     horizontally, so the population follows the camera, and are reborn at the far end when they fall or rise
  *     out of it. Units are field units throughout (`fx`'s renderer scales them to world units).
  */
+
+import { mulberry32 } from "./rng.js";
 import { hash } from "./noise.js";
 
 /**
@@ -97,17 +99,8 @@ export function flowAngle(x: number, y: number, t: number, turbulence: number, s
   return n * Math.PI * flow.turns;
 }
 
-/** Seeded PRNG (mulberry32): Starfall seeds its motes with it. Returns [0, 1). */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** Seeded PRNG (mulberry32): Starfall seeds its motes with it. Lives in rng.ts; re-exported here for older imports. */
+export { mulberry32 };
 
 export type RGB = readonly [number, number, number];
 

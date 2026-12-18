@@ -48,6 +48,8 @@ The home for Ben's shared packages: code more than one app uses, kept in one pla
 | [`fs-kit`](fs-kit) (`@btkulka/fs-kit`) | Atomic text/JSON writes (fsync, rename retried on Windows EPERM), mtime-cached reads, damaged JSON moved aside and reported, a log line splitter, `mapLimit` and a pool | (benhaus, reddit-search-lists, next) |
 | [`todoist-client`](todoist-client) (`@btkulka/todoist-client`) | Todoist API v1: Sync (token, commands, temp ids), Quick Add, productivity stats, comments; an in-memory copy by sync token, due/priority/restore helpers, typed errors, Benhäus credential adapter (`todoist`); browser-safe | (benhaus, next) |
 | [`syncthing-kit`](syncthing-kit) (`@btkulka/syncthing-kit`) | Syncthing set up for data-sync: find, install (winget/Homebrew), start; a REST config client; locked to the tailnet IP, GUI password, versioned folder, peers paired at their tailnet address | (benhaus, next) |
+| [`map-engine`](map-engine) (`@btkulka/map-engine`) | One map engine for the 3D map apps: where things go and how they move, while each app keeps how they look; pure, seeded and renderer-free core (path networks, stairs, bridges, walkways), plus seeded randomness (`mulberry32`, `fnv1a`, `createRng`, picks) and grid A* | starfall, tome |
+| [`model-viewer`](model-viewer) (`@btkulka/model-viewer`) | A three.js viewer for .glb/.gltf/.obj and OBJ part sets from disk: turntable, lit and unlit shading, wireframe, thumbnails from one shared renderer; files read through a function the app hands in; ESM, plus a self-contained `window.ModelView` script | benhaus, gallery |
 
 ## Using a package from an app
 
