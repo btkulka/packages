@@ -51,6 +51,9 @@ export type { WorkflowParams, LoraSpec, ControlNetSpec } from "./workflow.js";
 export { buildEditWorkflow } from "./edit-workflow.js";
 export type { EditWorkflowParams } from "./edit-workflow.js";
 
+export { buildAnimaWorkflow } from "./anima-workflow.js";
+export type { AnimaWorkflowParams } from "./anima-workflow.js";
+
 export { ImageJobQueue, QueueFullError } from "./queue.js";
 
 export { comfyTrace, tracedFetch } from "./comfy-trace.js";
