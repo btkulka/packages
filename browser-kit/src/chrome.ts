@@ -1,8 +1,9 @@
 // Finding the installed Google Chrome and starting it with a DevTools port and a profile of its own.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { findExecutable } from "@btkulka/proc-kit";
+import { findExecutable, isAlive, killTree, pidsOnPort, waitFor, waitForPortFree } from "@btkulka/proc-kit";
+import { connectCdp } from "./cdp.js";
 import { devToolsEndpoint, discoverDevTools, waitForDevTools, type DevToolsInfo, type FetchLike } from "./devtools.js";
 
 type Env = Record<string, string | undefined>;
@@ -97,6 +98,8 @@ export interface LaunchChromeOptions {
   waitMs?: number;
   host?: string;
   fetch?: FetchLike;
+  /** Refuse (ProfileInUseError) when another Chrome holds the profile. Default true. */
+  checkProfile?: boolean;
   /** Replaces child_process.spawn, for tests. */
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 }
@@ -128,12 +131,67 @@ export function chromeArgs(opts: Pick<LaunchChromeOptions, "port" | "userDataDir
   return args;
 }
 
+/** Whether a running Chrome holds the profile folder, and its pid when that can be told. */
+export interface ProfileLock {
+  /** The holder's pid (POSIX, from the SingletonLock link); null on Windows, where the lock file names none. */
+  pid: number | null;
+}
+
+/**
+ * Is a live Chrome running on this profile? Chrome won't open a profile another Chrome holds: it hands the
+ * request to that one and exits, which looks like a browser that closed at once. POSIX: the SingletonLock
+ * symlink names "<host>-<pid>" and the pid is checked alive (a crash leaves a stale one). Windows: the
+ * profile's `lockfile` is held open without sharing while Chrome runs, so opening it fails. Null when free.
+ */
+export function profileInUse(userDataDir: string, opts: { platform?: NodeJS.Platform } = {}): ProfileLock | null {
+  const platform = opts.platform ?? process.platform;
+  if (platform === "win32") {
+    const file = join(userDataDir, "lockfile");
+    if (!existsSync(file)) return null;
+    try {
+      closeSync(openSync(file, "r+"));
+      return null;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      return code === "EBUSY" || code === "EPERM" || code === "EACCES" ? { pid: null } : null;
+    }
+  }
+  let target: string;
+  try {
+    target = readlinkSync(join(userDataDir, "SingletonLock"));
+  } catch {
+    return null;
+  }
+  const pid = Number(target.slice(target.lastIndexOf("-") + 1));
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  // EPERM: alive, just not ours to signal (isAlive says so). ESRCH: a stale lock from a crash.
+  return isAlive(pid) ? { pid } : null;
+}
+
+/** The error for a profile another Chrome holds. */
+export class ProfileInUseError extends Error {
+  readonly userDataDir: string;
+  readonly pid: number | null;
+  constructor(userDataDir: string, pid: number | null) {
+    super(
+      `The Chrome profile at ${userDataDir} is already open in another Chrome${pid ? ` (pid ${pid})` : ""}, one started without this DevTools port. Close that window, then try again.`,
+    );
+    this.name = "ProfileInUseError";
+    this.userDataDir = userDataDir;
+    this.pid = pid;
+  }
+}
+
 /** Start Chrome on a profile with a DevTools port, and (by default) wait until DevTools answers. */
 export async function launchChrome(opts: LaunchChromeOptions): Promise<LaunchedChrome> {
   const executablePath = opts.executablePath ?? findChrome();
   if (!executablePath) throw new Error("Chrome was not found in the usual places. Set CHROME_PATH to the Chrome binary, or pass executablePath.");
   const port = opts.port ?? 9222;
   mkdirSync(opts.userDataDir, { recursive: true });
+  if (opts.checkProfile !== false) {
+    const held = profileInUse(opts.userDataDir);
+    if (held) throw new ProfileInUseError(opts.userDataDir, held.pid);
+  }
   const args = chromeArgs({ ...opts, port });
   const detached = opts.detached !== false;
   const child = (opts.spawn ?? nodeSpawn)(executablePath, args, detached ? { detached: true, stdio: "ignore", windowsHide: false } : { stdio: "ignore" });
@@ -153,4 +211,41 @@ export async function ensureChrome(opts: EnsureChromeOptions): Promise<{ started
   if (found) return { started: false, endpoint, devtools: found };
   const launched = await launchChrome(opts);
   return { started: true, endpoint, devtools: launched.devtools, launched };
+}
+
+export interface CloseChromeOptions {
+  /** How long the browser has to quit after Browser.close before its tree is killed. Default 5000. */
+  graceMs?: number;
+  fetch?: FetchLike;
+  host?: string;
+}
+
+/**
+ * Quit the Chrome on a DevTools port: Browser.close first (it saves the profile, sign-ins included), then,
+ * when the port is still held after `graceMs`, kill the tree of whatever holds it. True when the port is free
+ * after. A pid (launchChrome's) is killed as a tree when nothing answers on the port.
+ */
+export async function closeChrome(target: number | { port: number; pid?: number }, opts: CloseChromeOptions = {}): Promise<boolean> {
+  const port = typeof target === "number" ? target : target.port;
+  const pid = typeof target === "number" ? undefined : target.pid;
+  const graceMs = opts.graceMs ?? 5000;
+  const found = await discoverDevTools(devToolsEndpoint(port, opts.host), { fetch: opts.fetch });
+  if (found) {
+    try {
+      const conn = connectCdp(found.wsUrl, { commandTimeoutMs: 3000 });
+      await conn.open;
+      await conn.send("Browser.close").catch(() => {});
+      conn.close();
+    } catch {
+      /* not answering on the socket: killed below */
+    }
+    // The port goes before the process does; a profile folder is only free to delete once it has exited.
+    const exited = () => (pid ? waitFor(() => !isAlive(pid), { timeoutMs: graceMs }) : Promise.resolve(true));
+    if ((await waitForPortFree(port, { timeoutMs: graceMs })) && (await exited())) return true;
+    for (const holder of await pidsOnPort(port)) await killTree(holder);
+    if (pid && isAlive(pid)) await killTree(pid);
+    return waitForPortFree(port, { timeoutMs: 3000 });
+  }
+  if (pid && isAlive(pid)) await killTree(pid, { graceMs: Math.min(graceMs, 2000) });
+  return true;
 }

@@ -1,0 +1,65 @@
+{
+  "name": "@btkulka/browser-kit",
+  "version": "0.1.0",
+  "description": "Drive a signed-in automation Chrome: find the installed Chrome, launch it with a DevTools port on a profile per site (or find the one already running, and say so when another Chrome holds the profile), quit it cleanly, a small DevTools client over Node's WebSocket (flat sessions, tabs, navigation that waits for the load, a page's own JSON answers read off the wire, real clicks, fetches made inside the page), and the app's own Playwright launched or attached over CDP with the automation tells off and one shared window per profile. Plus a DevTools endpoint a host (an Electron app) serves from its own pages. Playwright is never imported: the app passes its chromium in. ESM and CommonJS.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "browser-kit"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./endpoint": {
+      "types": "./dist/esm/endpoint.d.ts",
+      "import": "./dist/esm/endpoint.js",
+      "require": "./dist/cjs/endpoint.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "endpoint": ["./dist/esm/endpoint.d.ts"]
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/proc-kit": "^0.1.0",
+    "ws": "^8.18.0"
+  },
+  "peerDependencies": {
+    "playwright": ">=1.40",
+    "playwright-core": ">=1.40"
+  },
+  "peerDependenciesMeta": {
+    "playwright": { "optional": true },
+    "playwright-core": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.6.0"
+  }
+}
