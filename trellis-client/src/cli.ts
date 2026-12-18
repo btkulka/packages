@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // btkulka-trellis: the package from a terminal.
 //
-//   btkulka-trellis check    [--comfy D:/tools/comfyui-3d]                 the weights on disk
+//   btkulka-trellis check    [--comfy D:/AI/comfyui-3d]                 the weights on disk
 //   btkulka-trellis fetch    [--comfy …]                                   download what is missing (resumes)
-//   btkulka-trellis serve    [--comfy …] [--url http://127.0.0.1:8190] [--force] [--shared-models D:/source/comfyui/models]
+//   btkulka-trellis serve    [--comfy …] [--url http://127.0.0.1:8190] [--force] [--shared-models D:/AI/models]
 //   btkulka-trellis stop     [--comfy …] [--url …]
 //   btkulka-trellis generate (--image ref.png | --prompt "a thing") --name my-thing [--out dir] [--quality high] [--seed n] [--style "…"]
 //   btkulka-trellis obj      in.glb out/prefix [--colors 6] [--scale 1]
@@ -70,7 +70,7 @@ function main(): Promise<number> {
     return Promise.resolve(cmd ? 0 : 2);
   }
   const env: TrellisEnv = {
-    comfyDir: values.comfy ?? process.env.TRELLIS_COMFY_DIR ?? "D:/tools/comfyui-3d",
+    comfyDir: values.comfy ?? process.env.TRELLIS_COMFY_DIR ?? "D:/AI/comfyui-3d",
     url: values.url ?? process.env.TRELLIS_URL,
     sharedModelsDir: values["shared-models"],
   };

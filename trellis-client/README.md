@@ -2,7 +2,7 @@
 
 TRELLIS.2 (Microsoft's image-to-3D model) through a dedicated ComfyUI, for any of Ben's apps: the weights, the server guarded for a small machine, one model from an image or a text prompt, and the GLB read into OBJ files by colour. The tome adventures repo grew this as three scripts in Nov 2026; this is that code as a package, with the project's own choices (its palette, its conform step, its fantasy house style) left to the caller.
 
-- **Node only**, ESM and CommonJS. One dependency: `@btkulka/proc-kit` (spawning, probing, PID files, killing a tree).
+- **Node only**, ESM and CommonJS. Depends on `@btkulka/proc-kit` (locks, killing a tree) and `@datrapscallion/comfy-client`'s `./server` entry (launching ComfyUI, health, the PID file, stopping it).
 - **No app paths inside.** The ComfyUI folder, its URL, the shared models folder and the output folder are passed in (`TrellisEnv`); the CLI reads `TRELLIS_COMFY_DIR` and `TRELLIS_URL`.
 - **Guarded by default:** one start at a time across every process (a lock file), a free-memory floor (6 GB; the int8 model and its VAEs live in RAM between steps in low-VRAM mode), refuses while another ComfyUI answers on :8188, half the cores, below-normal priority, 1 GB of VRAM kept back for the desktop.
 
@@ -14,7 +14,7 @@ Build it here first (`npm run build`); apps load `dist/`. `btkulka-trellis` is t
 
 ## The setup it expects
 
-A plain ComfyUI 0.45+ checkout with its own venv (Python 3.12, a CUDA torch), kept apart from the everyday ComfyUI so that install's custom nodes stay untouched. TRELLIS.2 is built into ComfyUI core: nothing to compile, no custom nodes. On this PC: `D:/tools/comfyui-3d`, serving on 127.0.0.1:8190, sharing `D:/source/comfyui/models` for the SDXL checkpoint that draws concept images.
+A plain ComfyUI 0.45+ checkout with its own venv (Python 3.12, a CUDA torch), kept apart from the everyday ComfyUI so that install's custom nodes stay untouched. TRELLIS.2 is built into ComfyUI core: nothing to compile, no custom nodes. On this PC: `D:/AI/comfyui-3d`, serving on 127.0.0.1:8190, sharing `D:/AI/models` for the SDXL checkpoint that draws concept images.
 
 About 9 GB of weights go under its `models/` (`checkWeights`, `downloadWeights`; Hugging Face, resumed):
 `diffusion_models/trellis_2_int8_convrot.safetensors` (5.25 GB), `vae/trellis_2_shape_vae_bf16.safetensors`, `vae/trellis_2_texture_vae_bf16.safetensors`, `clip_vision/dino_v3_L_naf_fp32.safetensors`, `background_removal/birefnet.safetensors`.
@@ -26,7 +26,7 @@ Hardware floor: an RTX 3070 (8 GB) and 16 GB of RAM. A model takes about 3 minut
 ```ts
 import { serve, generate, glbToObj, checkWeights, type TrellisEnv } from "@btkulka/trellis-client";
 
-const env: TrellisEnv = { comfyDir: "D:/tools/comfyui-3d", sharedModelsDir: "D:/source/comfyui/models" };
+const env: TrellisEnv = { comfyDir: "D:/AI/comfyui-3d", sharedModelsDir: "D:/AI/models" };
 const server = await serve(env, { onLog: console.log });            // or hands back the one already up
 const r = await generate(env, { prompt: "a brass safe-deposit drawer", name: "drawer-brass", outDir: "models/trellis" });
 const obj = glbToObj(r.glb, "models/trellis/drawer-brass", { colors: 6 });   // drawer-brass_0.obj … + drawer-brass.json

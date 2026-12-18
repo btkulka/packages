@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { isAlive, killTree, probeHttp, readPidFile, removePidFile, spawnDetached, waitForHttp, writePidFile } from "@btkulka/proc-kit";
+import { isAlive } from "@btkulka/proc-kit";
+import { isComfyServerError, isComfyUp, launchComfy, livePid, stopComfy, waitComfyReady } from "@datrapscallion/comfy-client/server";
 
 export interface TrellisEnv {
   /** The dedicated ComfyUI checkout (ComfyUI 0.45+ with TRELLIS.2 built in), with its own venv. */
@@ -77,7 +78,7 @@ export function resolveEnv(env: TrellisEnv): ResolvedEnv {
 export const threadBudget = (): number => Math.max(2, Math.floor(os.cpus().length / 2));
 
 export async function isUp(env: TrellisEnv, timeoutMs = 1500): Promise<boolean> {
-  return probeHttp(`${resolveEnv(env).url}/system_stats`, { timeoutMs });
+  return isComfyUp(resolveEnv(env).url, { timeoutMs });
 }
 
 export interface ServeOptions {
@@ -119,12 +120,7 @@ const pidFile = (r: ResolvedEnv) => path.join(r.runDir, `trellis-${r.port}.pid`)
 
 /** The PID of a server started here and still alive, else null. */
 export function serverPid(env: TrellisEnv): number | null {
-  const r = resolveEnv(env);
-  const data = readPidFile(pidFile(r));
-  const pid = data?.pid ?? null;
-  if (pid && isAlive(pid)) return pid;
-  if (pid) removePidFile(pidFile(r));
-  return null;
+  return livePid(pidFile(resolveEnv(env)));
 }
 
 function takeLock(r: ResolvedEnv): void {
@@ -157,12 +153,7 @@ function releaseLock(r: ResolvedEnv): void {
  */
 export async function serve(env: TrellisEnv, opts: ServeOptions = {}): Promise<ServeHandle> {
   const r = resolveEnv(env);
-  const stop = async () => {
-    const pid = serverPid(env);
-    const killed = pid ? await killTree(pid) : false;
-    removePidFile(pidFile(r));
-    return killed;
-  };
+  const stop = () => stopServer(env);
   if (await isUp(env)) {
     const pid = serverPid(env) ?? 0;
     opts.onLog?.(`The 3D ComfyUI is already up at ${r.url}.`);
@@ -171,7 +162,7 @@ export async function serve(env: TrellisEnv, opts: ServeOptions = {}): Promise<S
   if (!fs.existsSync(path.join(r.comfyDir, "main.py"))) throw new TrellisError("no-comfy", `No ComfyUI at ${r.comfyDir} (clone ComfyUI 0.45+ there).`);
   if (!fs.existsSync(r.python)) throw new TrellisError("no-venv", `No Python at ${r.python}; make the venv and install ComfyUI's requirements.`);
   const mainUrl = opts.mainUrl === undefined ? "http://127.0.0.1:8188" : opts.mainUrl;
-  if (mainUrl && (await probeHttp(`${mainUrl}/system_stats`, { timeoutMs: 1500 }))) {
+  if (mainUrl && (await isComfyUp(mainUrl, { timeoutMs: 1500 }))) {
     throw new TrellisError("main-comfy-up", `The main ComfyUI is running at ${mainUrl}; stop it first, two on one card both crawl or run out of memory.`);
   }
   takeLock(r);
@@ -189,44 +180,48 @@ export async function serve(env: TrellisEnv, opts: ServeOptions = {}): Promise<S
     if (wrote) opts.onLog?.(`Wrote ${wrote} (shares ${r.sharedModelsDir}).`);
   }
   const threads = String(opts.threads ?? threadBudget());
-  const args = ["main.py", "--listen", r.host, "--port", String(r.port), "--disable-auto-launch", "--cache-none"];
-  if (opts.lowVram ?? true) args.push("--lowvram");
-  args.push("--reserve-vram", String(opts.reserveVramGB ?? 1.0));
-  args.push(...(opts.extraArgs ?? []));
+  const flags = ["--cache-none"];
+  if (opts.lowVram ?? true) flags.push("--lowvram");
+  flags.push("--reserve-vram", String(opts.reserveVramGB ?? 1.0));
+  flags.push(...(opts.extraArgs ?? []));
   const log = opts.log ?? path.join(r.comfyDir, "trellis-server.log");
-  const child = spawnDetached(r.python, args, {
-    cwd: r.comfyDir,
-    log,
-    env: { ...process.env, OMP_NUM_THREADS: threads, MKL_NUM_THREADS: threads, PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True" },
-    onError: (e) => opts.onLog?.(`Could not start ComfyUI: ${e.message}`),
-  });
-  if (!child.pid) {
-    releaseLock(r);
-    throw new TrellisError("not-up", `ComfyUI did not start (see ${log}).`);
-  }
+  let pid: number;
   try {
-    os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
-  } catch {
-    // Not permitted; it runs at normal priority.
+    ({ pid } = launchComfy({
+      install: { dir: r.comfyDir, python: r.python },
+      url: r.url,
+      listen: r.host,
+      flags,
+      env: { OMP_NUM_THREADS: threads, MKL_NUM_THREADS: threads, PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True" },
+      log,
+      pidFile: pidFile(r),
+      priority: "below-normal",
+      onError: (e) => opts.onLog?.(`Could not start ComfyUI: ${e.message}`),
+    }));
+  } catch (err) {
+    releaseLock(r);
+    if (isComfyServerError(err)) throw new TrellisError("not-up", `ComfyUI did not start (see ${log}): ${err.message}`);
+    throw err;
   }
-  writePidFile(pidFile(r), { pid: child.pid, port: r.port, startedAt: new Date().toISOString() });
-  opts.onLog?.(`3D ComfyUI starting at ${r.url} (pid ${child.pid}, ${threads} threads, low priority; log ${log}).`);
-  const up = await waitForHttp(`${r.url}/system_stats`, { timeoutMs: opts.startTimeoutMs ?? 120_000, intervalMs: 1000 });
+  opts.onLog?.(`3D ComfyUI starting at ${r.url} (pid ${pid}, ${threads} threads, low priority; log ${log}).`);
+  const timeoutMs = opts.startTimeoutMs ?? 120_000;
+  const up = await waitComfyReady(r.url, { timeoutMs, intervalMs: 1000 }).then(
+    () => true,
+    () => false,
+  );
   releaseLock(r);
   if (!up) {
     await stop();
-    throw new TrellisError("not-up", `ComfyUI did not answer at ${r.url} within ${(opts.startTimeoutMs ?? 120_000) / 1000} s (see ${log}).`);
+    throw new TrellisError("not-up", `ComfyUI did not answer at ${r.url} within ${timeoutMs / 1000} s (see ${log}).`);
   }
-  return { pid: child.pid, url: r.url, reused: false, stop };
+  return { pid, url: r.url, reused: false, stop };
 }
 
 /** Stop a server started here (by its PID file). True when something was killed. */
 export async function stopServer(env: TrellisEnv): Promise<boolean> {
   const r = resolveEnv(env);
-  const pid = serverPid(env);
-  const killed = pid ? await killTree(pid) : false;
-  removePidFile(pidFile(r));
-  return killed;
+  const { killed } = await stopComfy({ url: r.url, pidFile: pidFile(r), byPort: false });
+  return killed.length > 0;
 }
 
 /**

@@ -18,7 +18,7 @@ import { createRunPodClient, planRental, rent, waitForPodHttp, type Candidate, t
 import { generate, type GenerateResult } from "./generate.js";
 import { PIXAL3D_WEIGHTS, TRELLIS2_WEIGHTS } from "./weights.js";
 
-/** The ComfyUI commit the local 3D install runs (D:/tools/comfyui-3d, ComfyUI 0.45 with TRELLIS.2 in core). */
+/** The ComfyUI commit the local 3D install runs (D:/AI/comfyui-3d, ComfyUI 0.45 with TRELLIS.2 in core). */
 export const COMFY_REV = "a592c0a654af22f75d97f214d6e3e34eb13cd9db";
 /** A RunPod base image with Python 3.12, git and curl; torch is replaced by the version below. */
 export const RENT_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404";

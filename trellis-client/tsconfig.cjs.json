@@ -5,7 +5,11 @@
     "moduleResolution": "Node10",
     "outDir": "dist/cjs",
     "declaration": false,
-    "declarationMap": false
+    "declarationMap": false,
+    // Node10 resolution ignores package.json "exports"; point the subpath at its types (require() resolves it at run time).
+    "paths": {
+      "@datrapscallion/comfy-client/server": ["../node_modules/@datrapscallion/comfy-client/dist/server/index.d.ts", "./node_modules/@datrapscallion/comfy-client/dist/server/index.d.ts"]
+    }
   },
   "exclude": ["dist", "node_modules", "src/**/*.test.ts"]
 }
