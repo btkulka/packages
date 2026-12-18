@@ -1,7 +1,7 @@
 {
   "name": "@datrapscallion/comfy-client",
   "version": "0.2.0",
-  "description": "Backend ComfyUI adapter: HTTP + WebSocket client, SDXL/Illustrious and Qwen-edit workflow builders, job queue, and tracing. No UI, no Electron.",
+  "description": "Backend ComfyUI adapter: HTTP + WebSocket client, SDXL/Illustrious and Qwen-edit workflow builders, job queue, and tracing. No UI, no Electron. The ./server entry (Node, ESM and CommonJS) runs ComfyUI itself: find the install, launch it detached, supervise it with capped restarts, a PID file and a teed log, health checks and waiting until ready, stop and restart; paths, ports and flags from the app.",
   "type": "module",
   "exports": {
     ".": {
@@ -11,20 +11,29 @@
     "./postprocess": {
       "types": "./dist/postprocess.d.ts",
       "import": "./dist/postprocess.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js",
+      "require": "./dist/cjs/server/index.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.test.*",
+    "README.md"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && tsc -p tsconfig.server-cjs.json && node ../scripts/cjs-marker.mjs",
     "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test \"dist/server/**/*.test.js\"",
     "clean": "rimraf dist"
   },
   "dependencies": {
+    "@btkulka/proc-kit": "^0.1.0",
     "ws": "^8.18.0"
   },
   "peerDependencies": {
