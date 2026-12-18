@@ -7,13 +7,15 @@ The transport and parsing layer under Ben's LLM calls. Apps keep their prompts, 
 - **A native Ollama client** for chat (whole or streamed, with `<think>` hidden from the stream), embeddings and the installed-model list.
 - **JSON out of model output.** It strips `<think>` and code fences, extracts balanced JSON while ignoring braces inside strings, salvages truncated arrays and repairs raw newlines and stray backslashes.
 - **Routing by model string**, for example `ollama:rocinante-12b`.
+- **The Anthropic Messages API over fetch**, for a Worker, a browser page or a script without the SDK. Retries 429, 529 (overloaded) and other 5xx with the API's Retry-After, times out per attempt, reports tokens (cache reads and writes too), and reads JSON out of the reply with the helpers above.
 
-There are no runtime dependencies. It builds ESM and CommonJS. Model names, URLs, ports, paths and env var names always come from the app.
+Its runtime dependencies are Ben's own proc-kit (the CLI runner) and http-kit (under the Anthropic client). It builds ESM and CommonJS. Model names, URLs, ports, paths and env var names always come from the app.
 
 | Entry | Use from | Contents |
 |---|---|---|
 | `@btkulka/llm-kit` | Node: Electron main, servers, scripts | everything |
 | `@btkulka/llm-kit/json` | anywhere, including a browser renderer (no `node:*` imports) | `stripThinking`, `stripCodeFences`, `createThinkFilter`, `extractJson`, `extractJsonValues`, `repairJson`, `parseJsonLoose` |
+| `@btkulka/llm-kit/anthropic` | anywhere: Cloudflare Workers, browsers, Node (no `node:*` imports; a test walks its imports) | `anthropicMessages`, `anthropicChat`, `anthropicJson`, `anthropicText`, `anthropicToolUses`, `ANTHROPIC_MODELS` and the defaults |
 
 ## API
 
@@ -67,7 +69,7 @@ Usage is estimated (characters / 4) when a server doesn't report it.
 ```ts
 import { openAiChat } from "@btkulka/llm-kit";
 const r = await openAiChat(
-  { baseUrl: "http://127.0.0.1:5001/v1", apiKey, grammar: "D:/source/starfall/server/dialogue.gbnf", timeoutMs: 180_000, label: "local LLM" },
+  { baseUrl: "http://127.0.0.1:5001/v1", apiKey, grammar: "D:/source/games/starfall/server/dialogue.gbnf", timeoutMs: 180_000, label: "local LLM" },
   { model: "rocinante-12b", system, messages: [{ role: "user", content: "Hi" }], maxTokens: 768, temperature: 0.8 },
 );
 r.text; r.usage; r.model; // r.model is the model the server says it served (koboldcpp reports the .gguf actually loaded)
@@ -259,6 +261,61 @@ extractJsonValues('[{"a":1},{"b":2},{"c":');                             // [{a:
   2. Tries the fenced block, then the whole text: first a whole parse, then `extractJson`.
   3. Repeats both after `repairJson`.
   4. Throws the original `SyntaxError`, or `No JSON object found in the model output`.
+
+### Anthropic Messages API (`/anthropic`)
+
+`POST /v1/messages` with plain fetch, on http-kit. Every call throws `LlmError`, like the rest of the package.
+
+```ts
+import { anthropicChat, anthropicJson, anthropicMessages, anthropicToolUses, ANTHROPIC_MODELS } from "@btkulka/llm-kit/anthropic";
+const cfg = { apiKey: env.ANTHROPIC_API_KEY, baseUrl: env.ANTHROPIC_API_BASE };
+
+// Text: the shared ChatRequest, model optional
+const r = await anthropicChat(cfg, { model: ANTHROPIC_MODELS.haiku, system, messages, maxTokens: 700 });
+r.text; r.usage; /* { in, out, cacheRead, cacheWrite } */ r.model; r.stopReason;
+
+// JSON: anthropicChat, then parseJsonLoose; no JSON in the reply throws `bad-response`
+const { value } = await anthropicJson<Tree>(cfg, { system, messages, kind: "object" });
+
+// Everything else: content blocks, tools, thinking, caching, betas, passed through
+const m = await anthropicMessages(cfg, { model: "claude-sonnet-5-5", maxTokens: 2000, system, messages, tools, toolChoice: { type: "auto" } });
+m.content; m.stopReason; m.usage; m.raw; anthropicToolUses(m, "draft");
+```
+
+| Signature | Does |
+|---|---|
+| `anthropicMessages(cfg, req: AnthropicRequest): Promise<AnthropicResponse>` | One call. `req`: `model?`, `maxTokens?` (default 16 000), `system?` (string or blocks; empty isn't sent), `messages` (`{ role: "user" \| "assistant", content: string \| blocks }`), `temperature?`, `stopSequences?`, `tools?`, `toolChoice?`, `extra?` (any other body fields, merged last), `signal?`, `timeoutMs?`. Returns `{ id, model, content, text, stopReason, usage, raw }`. |
+| `anthropicChat(cfg, req: AnthropicChatRequest): Promise<AnthropicChatResult>` | `ChatRequest` with `model` optional, plus `stopSequences?` and `extra?`. System-role messages join `system` (blank line between). `emptyRetries` and `allowEmpty` work as elsewhere; an empty reply's `empty` error names the stop reason (`refusal`, say). |
+| `anthropicJson<T>(cfg, req & { kind? }): Promise<AnthropicChatResult & { value: T }>` | The reply through `parseJsonLoose`. A miss throws `bad-response` with the text as `body`, and says so when the reply was cut off at `max_tokens`. |
+| `anthropicText(content)` / `anthropicToolUses(res, name?)` | Text blocks joined; the `tool_use` blocks as `{ id, name, input }`. |
+
+`AnthropicConfig`:
+
+- `apiKey`: required. Sent as `x-api-key`.
+- `baseUrl`: default `https://api.anthropic.com`; `/v1/messages` is appended.
+- `model`: the default for requests that name none. Otherwise `ANTHROPIC_DEFAULT_MODEL`, which is `claude-sonnet-5-5`. `ANTHROPIC_MODELS` is `{ opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" }`. Any id works.
+- `version`: `anthropic-version`, default `2023-06-01`. `betas`: sent as `anthropic-beta`. `headers`: sent last.
+- `browser: true`: sends `anthropic-dangerous-direct-browser-access: true`, which the API needs for CORS. Only for a key the page's user owns.
+- `timeoutMs`: per attempt, body included. Default 600 000, the SDK's 10 minutes.
+- `attempts`: in all, default 3 (the SDK's two retries). `baseDelayMs` (1 000), `maxDelayMs` (30 000), `maxRetryAfterMs` (60 000), `random`.
+- `label`: names the API in errors. Default `Anthropic`. `fetch`: a stand-in for global fetch.
+
+Retries:
+
+- **Retried:** 408, 409, 429, every 5xx (529 `overloaded_error` included), timeouts and dropped connections.
+- **Waits:** `retry-after-ms`, then `retry-after`, on any status, capped at `maxRetryAfterMs`. With neither, it backs off exponentially with jitter (http-kit's `retryDelay`).
+- **Overrides:** the API's `x-should-retry: true|false` decides either way.
+- **Never retried:** another 4xx, or an abort.
+
+Errors: an HTTP failure is `http` with `status`, `body` (the raw error JSON) and the message `Anthropic 529: overloaded_error: Overloaded`. Then `timeout` (`Anthropic timed out after 600000ms`), `aborted`, `unreachable`, and `bad-response` for a 2xx that isn't a message. The http-kit `HttpError` is the `cause`.
+
+Things to know about current models (December 2026):
+
+- Claude Opus 5.5 rejects `temperature`, and Sonnet 5.5 and Haiku 5.5 reject any non-default value. It's only sent when set. API version `2026-10-21` drops it everywhere.
+- Opus 5.5 and Sonnet 5.5 reject forced `tool_choice` (`any`, `{ type: "tool" }`). Use `auto` and name the tool in the prompt, or ask for JSON and use `anthropicJson`.
+- Assistant prefill is rejected by current models.
+
+Not here: streaming (SSE), the SDK's typed params, the Batches, Files and Models endpoints. Use the SDK for those.
 
 ### Routing by model string
 
@@ -484,7 +541,59 @@ Other differences:
 
 **`tools/dev-prep.mjs`:** `ollamaHasModel` treats an untagged name as `:latest`, the way Ollama resolves it. The old check accepted any tag. For `nomic-embed-text:latest` the result is the same.
 
-**Unchanged:** the governor (rate windows, eligibility, cost via `costOf`) and the `@anthropic-ai/sdk` call in `aiBudget.ts`. `routes/ai.ts` `localReachable` and `tools/ensure-kobold.mjs` are service probes; use proc-kit's `probeHttp` if you like.
+**Unchanged:** the governor (rate windows, eligibility, cost via `costOf`).
+
+**The Anthropic call (`aiBudget.ts`, `context.ts`, `tools/gen-seed-trees.ts`)** can leave the SDK. starfall uses only a plain `messages.create` with text: no streaming, tools or prompt caching.
+
+- `createGovernor(anthropic: Anthropic | null, …)` takes an `AnthropicConfig | null` instead.
+- The call becomes:
+
+  ```ts
+  const r = await anthropicMessages(anthropic!, { model, maxTokens: config.maxTokensOut[req.role], system: req.system, messages: req.messages });
+  const text = r.text; const usage = { in: r.usage.in, out: r.usage.out };
+  ```
+
+- `AiRequest.messages` becomes `AnthropicMessage[]`, and the local branch's `"text" in b ? b.text : ""` reads `b.type === "text" ? String(b.text) : ""`.
+- `context.ts`: `export const anthropic = hasAnthropicKey ? { apiKey: process.env.ANTHROPIC_API_KEY! } : null`.
+- `gen-seed-trees.ts`: `createGovernor({ apiKey: process.env.ANTHROPIC_API_KEY! }, …)`.
+- `aiBudget.test.ts`: the fake becomes `{ apiKey: "k", fetch }`, with `fetch` answering `{ content: [{ type: "text", text }], usage: { input_tokens: 10, output_tokens: 5 } }`.
+- Then drop `@anthropic-ai/sdk` from `package.json`, if nothing else imports it.
+
+Behaviour differences:
+
+- The SDK read `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from the environment by itself; pass `baseUrl` if starfall relies on that.
+- Errors: `String(err)` changes from the SDK's `Error: 529 {"type":"error",…}` to `LlmError: Anthropic 529: overloaded_error: Overloaded`.
+- An empty `system` (the tests send `""`) is no longer sent.
+- Retries are the same (two, 408/409/429/5xx). Retry-After is now honoured on 529 too.
+- Model ids stay starfall's (`claude-haiku-4-5`, `claude-sonnet-4-6` from env). Moving to `ANTHROPIC_MODELS` needs `src/ai/pricing.ts` prices for them. `routes/ai.ts` `localReachable` and `tools/ensure-kobold.mjs` are service probes; use proc-kit's `probeHttp` if you like.
+
+### notion-tome-adventures (the Worker)
+
+`worker/api/dress.ts` and `worker/api/storyboards.ts` each hand-build a `fetch` to `/v1/messages`. Import from `@btkulka/llm-kit/anthropic`, which has no `node:*` imports, so wrangler bundles it.
+
+```ts
+const cfg = { apiKey: key, baseUrl: c.env.ANTHROPIC_API_BASE };
+```
+
+- **`dress.ts` `/dress`:** this is a pass-through of the browser's tool-calling turn.
+
+  ```ts
+  const r = await anthropicMessages(cfg, { model: MODEL, maxTokens: 2000, temperature: 0.7, system, messages, tools });
+  return c.json({ content: r.content, stop_reason: r.stopReason ?? "end_turn" });
+  ```
+
+  `messages` and `tools` stay `unknown[]`; cast to `AnthropicMessage[]`.
+- **`storyboards.ts` `callClaude`:**
+
+  ```ts
+  const r = await anthropicMessages(cfg, { model: DRAFT_MODEL, maxTokens: 4000, temperature: 0.8, system, messages: [{ role: "user", content: prompt }], tools: [tool], toolChoice: { type: "tool", name: tool.name } });
+  const use = anthropicToolUses(r, tool.name)[0];
+  ```
+
+- **Errors:** catch `LlmError` and rethrow the app's `HttpError(502, e.message)`. The message changes from `Anthropic answered 529: <body>` to `Anthropic 529: overloaded_error: Overloaded`.
+- **New behaviour:** 429, 529 and 5xx are retried up to twice (with Retry-After) where the Worker used to fail at once. There's a 10-minute per-attempt timeout. Pass `attempts: 1` to keep the old fail-fast behaviour, or a smaller `timeoutMs`, if the Worker's wall-clock limit matters.
+- **Usage:** `r.usage` is now available to log.
+- **Watch:** `claude-sonnet-5-5` rejects forced `tool_choice` and non-default `temperature`. Those are the request as it stands today, not a package change; `toolChoice: { type: "auto" }` with the tool named in the prompt, or `anthropicJson`, is the fix.
 
 ### lore-core
 
@@ -492,7 +601,7 @@ Not changed, as the brief asked. Its `ollamaEmbedder` (`src/embed.ts`) calls `/a
 
 ## Not shared, and why
 
-- **Anthropic SDK calls.** These are starfall `server/aiBudget.ts` `messages.create` and ableton-extensions-store `cli/templates/ai-device/node/main.js`. The SDK is already the shared client, and starfall has a single call site. The ableton file is a scaffold template copied into buyers' projects, so it can't depend on a private package.
+- **ableton-extensions-store's Anthropic call** (`cli/templates/ai-device/node/main.js`). It's a scaffold template copied into buyers' projects, so it can't depend on a private package. (starfall's and Tome's calls can move to `/anthropic`: see the migration notes.)
 - **One full provider router.** Both apps route, but on different keys to different pairs:
   - orson: env vars per agent, choosing between Ollama and the claude CLI;
   - starfall: model-string prefix, choosing between the Anthropic SDK and OpenAI-compatible.

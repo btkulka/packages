@@ -1,5 +1,6 @@
 // @btkulka/llm-kit: the plumbing under Ben's LLM calls. Node entry; the JSON helpers are
-// also at "@btkulka/llm-kit/json" with no node:* imports, for renderers.
+// also at "@btkulka/llm-kit/json" with no node:* imports, for renderers; the Anthropic client is at
+// "@btkulka/llm-kit/anthropic", also free of node:* imports.
 
 export { LlmError, isLlmError, type LlmErrorKind, type LlmErrorDetails } from "./errors.js";
 export { estimateTokens, type ChatMessage, type ChatRequest, type ChatResult, type ChatRole, type Usage } from "./types.js";
@@ -61,3 +62,29 @@ export {
   type SpawnLike,
 } from "./claude-run.js";
 export { claudeCliChat, flattenForClaude, type ClaudeChatRequest, type ClaudeChatResult } from "./claude-chat.js";
+
+// The Anthropic Messages API over fetch (also at "@btkulka/llm-kit/anthropic", browser- and Worker-safe)
+export {
+  anthropicMessages,
+  anthropicChat,
+  anthropicJson,
+  anthropicText,
+  anthropicToolUses,
+  ANTHROPIC_MODELS,
+  ANTHROPIC_DEFAULT_MODEL,
+  ANTHROPIC_BASE_URL,
+  ANTHROPIC_VERSION,
+  ANTHROPIC_TIMEOUT_MS,
+  ANTHROPIC_MAX_TOKENS,
+  type AnthropicConfig,
+  type AnthropicContentBlock,
+  type AnthropicMessage,
+  type AnthropicRequest,
+  type AnthropicResponse,
+  type AnthropicUsage,
+  type AnthropicToolUse,
+  type AnthropicChatRequest,
+  type AnthropicChatResult,
+  type AnthropicJsonRequest,
+  type AnthropicJsonResult,
+} from "./anthropic.js";
