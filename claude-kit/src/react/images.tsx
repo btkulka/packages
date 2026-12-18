@@ -5,6 +5,7 @@ import { asBytes } from "../bytes.js";
 import type { ClaudeTransport } from "../types.js";
 import { useTransport, useUi } from "./context.js";
 import { pickedAt, type Pic } from "./picks.js";
+import { skinProps, useSkin } from "./skin.js";
 import { DownloadIcon, ImageIcon } from "./primitives.js";
 import { useStar } from "./stars.js";
 
@@ -334,7 +335,7 @@ export function Lightbox({ pics, at, folder, onClose, onPick, picked, toggle }: 
     return swipe(el, { onSwipe: (d) => goRef.current(d), follow: el.firstElementChild as HTMLElement | null });
   }, [many, url]);
   return createPortal(
-    <div ref={root} className="ck-root ck-lightbox" role="dialog" aria-modal="true" aria-label={label(pic)}>
+    <div ref={root} {...skinProps(useSkin(), "ck-root ck-lightbox")} role="dialog" aria-modal="true" aria-label={label(pic)}>
       <div ref={stage} className="ck-lightbox__stage" onClick={away}>
         {error ? <p className="ck-callout ck-ink2">{error}</p> : url ? <img src={url} alt={label(pic)} /> : <p className="ck-thinking">Loading…</p>}
       </div>

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useUi } from "./context.js";
 import { MenuButton } from "./menu.js";
 import { ChevronDown } from "./primitives.js";
+import { skinProps, useSkin } from "./skin.js";
 
 // Photos from a camera on the computer (a webcam): the composer's camera
 // button opens CameraBox, a live picture with Take photo, and the still joins
@@ -224,7 +225,7 @@ export function CameraBox({ onTake, onClose }: { onTake: (photo: File) => void; 
   };
 
   return createPortal(
-    <div ref={root} className="ck-root ck-lightbox ck-camera" role="dialog" aria-modal="true" aria-label="Take a photo">
+    <div ref={root} {...skinProps(useSkin(), "ck-root ck-lightbox ck-camera")} role="dialog" aria-modal="true" aria-label="Take a photo">
       <div className="ck-lightbox__stage" onClick={(e) => e.target === e.currentTarget && onClose()}>
         <video ref={video} className={live && !still ? "" : "is-hidden"} muted playsInline aria-label={`${label || "Camera"}, live`} />
         {still && <img src={still.url} alt="The photo just taken" />}

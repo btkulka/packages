@@ -1,5 +1,5 @@
 import { asBytes } from "../bytes.js";
-import type { ChatPatch, ChatsPatch, ChatStreamDelta, ClaudeTransport, FileBytesOut, ImageBytesOut } from "../types.js";
+import type { AudioBytesOut, ChatPatch, ChatsPatch, ChatStreamDelta, ClaudeTransport, FileBytesOut, ImageBytesOut } from "../types.js";
 
 // @btkulka/claude-kit/electron/preload: the IPC channels of ./main as a
 // ClaudeTransport, to expose to the page:
@@ -57,6 +57,10 @@ export function claudeBridge(ipcRenderer: IpcRendererLike, o: { prefix?: string;
     commands: call("commands"),
     past: call("past"),
     load: call("load"),
+    // The screens offer the mic and the host's voice only when the host says it has them (ChatsState.voice).
+    transcribe: call("transcribe"),
+    warmVoice: call("warmVoice"),
+    speak: (...args: unknown[]) => (call<AudioBytesOut>("speak")(...args) as Promise<AudioBytesOut>).then((r) => ({ ...r, bytes: asBytes(r.bytes) })),
     onList: on<ChatsPatch>("chats"),
     onChange: on<ChatPatch>("chat"),
     onStream: on<ChatStreamDelta>("stream"),

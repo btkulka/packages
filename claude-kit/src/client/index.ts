@@ -55,7 +55,23 @@ export function httpTransport(base = "/claude"): ClaudeTransport {
     state: () => rpc("state"),
     start: (chat) => rpc("start", chat),
     seen: (chats) => rpc("seen", chats),
-    send: (text, chat, images, files) => rpc("send", text, chat, images, files),
+    send: (text, chat, images, files, context) => rpc("send", text, chat, images, files, context),
+    transcribe: async (audio, chat) => {
+      const res = await fetch(`${root}/transcribe${chat ? `?${new URLSearchParams({ chat })}` : ""}`, { method: "POST", headers: { "Content-Type": audio.type || "audio/wav" }, body: audio.data as BodyInit });
+      const body = (await res.json().catch(() => ({ ok: false, error: `${res.status} ${res.statusText}` }))) as { ok: boolean; value?: string; error?: string };
+      if (!body.ok) throw new Error(body.error ?? "That didn't transcribe.");
+      return body.value ?? "";
+    },
+    warmVoice: () => rpc("warmVoice"),
+    speak: async (text, chat) => {
+      const res = await fetch(`${root}/speak`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, chat }) });
+      const type = res.headers.get("content-type") ?? "";
+      if (!res.ok || type.startsWith("application/json")) {
+        const body = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
+        throw new Error(body?.error ?? `That didn't read aloud (${res.status}).`);
+      }
+      return { bytes: new Uint8Array(await res.arrayBuffer()), type };
+    },
     image: async (ref, folder, thumb) => {
       const q = new URLSearchParams({ ref, ...(folder ? { folder } : {}), ...(thumb ? { thumb } : {}) });
       const res = await fetch(`${root}/image?${q}`);

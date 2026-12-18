@@ -46,6 +46,8 @@ export type ChatItem =
       files?: ChatFile[];
       /** Where it was sent from, as the app named it ("desk · Zagreus", "phone · iPhone"): a tag under it, and a line Claude reads. */
       from?: string;
+      /** What went with it out of sight, by label: the page's context (chips the screen sent) and the app's augment's. Small tags under it. */
+      context?: string[];
     }
   | { kind: "claude"; id: string; text: string }
   | {
@@ -60,7 +62,9 @@ export type ChatItem =
       /** When its result came back (ISO): live, as it landed; read back, the transcript's time for it. */
       at?: string;
     }
-  | { kind: "note"; id: string; text: string; error?: boolean };
+  | { kind: "note"; id: string; text: string; error?: boolean }
+  /** The model changed: the replies after it came from `to` (a model id, as Claude Code names it), the ones before from `from`. */
+  | { kind: "model"; id: string; from: string; to: string };
 
 /** Something Claude wants to do that its mode doesn't allow by itself, waiting for an answer. */
 export interface ChatAsk {
@@ -142,6 +146,42 @@ export interface ChatLimits {
   terminal: boolean;
 }
 
+/** What the host's voice can do (its `voice` option), for the screens to offer only that. */
+export interface ChatVoice {
+  /** Speech to text: the screens offer the mic (dictation, and voice mode). */
+  listen: boolean;
+  /** The host reads replies aloud itself (speak()); false, the screens use the browser's voices. */
+  speak: boolean;
+}
+
+/**
+ * Something on the page the person is looking at, offered to go with their message: a chip in the composer,
+ * which they can leave out. `text` is what Claude reads; `label` names it on the chip and under the message.
+ */
+export interface ScreenContext {
+  /** Its key: the same id from elsewhere replaces it. */
+  id: string;
+  /** The chip: "Release: Night Drive". */
+  label: string;
+  /** What Claude reads. */
+  text: string;
+  /** Goes with every message, not only the first one after it changes (a short standing note, like voice mode's). */
+  always?: boolean;
+}
+
+/** A page's context as it goes with a message: its label and its words. */
+export type SentContext = Pick<ScreenContext, "label" | "text">;
+
+/** Audio for the host to transcribe (a screen's recording: 16 kHz mono WAV), or the speech it read aloud. */
+export interface AudioIn {
+  data: Uint8Array;
+  type: string;
+}
+export interface AudioBytesOut {
+  bytes: Uint8Array;
+  type: string;
+}
+
 /** Every chat, in the order of their chips. */
 export interface ChatsState {
   /** The one shown. */
@@ -156,6 +196,8 @@ export interface ChatsState {
   verbosity?: ChatVerbosity;
   /** The replies being written, by chat id, so a screen opening mid-reply has them (the stream event carries each as it grows). */
   streams?: Record<string, string>;
+  /** What the host's voice can do; left out, none (no mic, and read aloud with the browser's voices). */
+  voice?: ChatVoice;
 }
 
 /**
@@ -176,6 +218,7 @@ export interface ChatsPatch {
   limits?: ChatLimits;
   intro?: string;
   verbosity?: ChatVerbosity;
+  voice?: ChatVoice;
 }
 
 /**
@@ -275,8 +318,17 @@ export interface ClaudeTransport {
   start(chat?: string): Promise<ChatState>;
   /** The screen shows these chats: each reads its conversation in if it hasn't, and its session isn't let go as unseen. */
   seen(chats: string | string[]): Promise<void>;
-  /** Images go to Claude as pictures; files are listed on the message by path, and Claude reads them with its tools. */
-  send(text: string, chat?: string, images?: NewChatImage[], files?: NewChatFile[]): Promise<ChatState>;
+  /**
+   * Images go to Claude as pictures; files are listed on the message by path, and Claude reads them with its tools.
+   * `context`: the page's, as its chips sent it (ScreenContext), out of sight ahead of the words, its labels tags under them.
+   */
+  send(text: string, chat?: string, images?: NewChatImage[], files?: NewChatFile[], context?: SentContext[]): Promise<ChatState>;
+  /** A recording's words (the host's voice: whisper.cpp or the app's own). Absent: no mic. */
+  transcribe?(audio: AudioIn, chat?: string): Promise<string>;
+  /** A mic is opening: the host's voice gets ready (loads its model) while the person talks. */
+  warmVoice?(): Promise<void>;
+  /** A reply read aloud by the host's voice, as audio to play. Absent (or the host has none): the browser's voices. */
+  speak?(text: string, chat?: string): Promise<AudioBytesOut>;
   /** A dropped or picked file's path on this machine (Electron's webUtils.getPathForFile), so it's attached by path instead of uploaded. Absent in a browser. */
   pathFor?(file: object): string | undefined;
   /** An image to draw: a kept image's id, or a path (relative to `folder`), file:, data: or http(s) address from a reply. */

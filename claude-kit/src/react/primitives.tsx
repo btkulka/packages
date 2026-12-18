@@ -1,3 +1,4 @@
+import { skinProps, useSkin } from "./skin.js";
 import { cloneElement, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from "react";
 
 // The few controls the chat needs, plain enough to fit any app. An app with a
@@ -139,10 +140,9 @@ export function Menu({ items, x = 0, y = 0, width = 240, onSelect, onClose }: Me
   return (
     <div
       ref={box}
-      className="ck-root ck-menu"
+      {...skinProps(useSkin(), "ck-root ck-menu", undefined, { left: at.left, top: at.top, width, visibility: at.ready ? "visible" : "hidden" })}
       role="menu"
       data-ck-menu=""
-      style={{ left: at.left, top: at.top, width, visibility: at.ready ? "visible" : "hidden" }}
       onKeyDown={(e) => {
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
         e.preventDefault();

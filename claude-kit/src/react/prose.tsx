@@ -1,11 +1,14 @@
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { useUi, type ClaudeUi } from "./context.js";
 import { Carousel, Thumb } from "./images.js";
+import { INLINE, isItalic, place, TASK, type List } from "./markdown.js";
+import { MarkupBlock } from "./markup.js";
 import { imageRun, mdSrc } from "./picks.js";
 
-// Claude's markdown, as far as a chat needs it: code blocks with Copy,
-// headings, lists, tables, paragraphs, inline code, bold, links and images
-// (two or more in a row a carousel to pick from).
+// Claude's markdown, as far as a chat needs it: code blocks with Copy (an
+// html or svg one drawn live), headings, lists (nested, task lists), quotes,
+// rules, tables, paragraphs, inline code, bold, italics, strikethrough, links
+// and images (two or more in a row a carousel to pick from).
 
 const PATH = /^[A-Za-z]:[\\/][^\s:*?"<>|]+(?::(\d+))?$/;
 /** A bare path in prose (D:\x\y or D:/x/y.ts), its trailing sentence punctuation left out. */
@@ -28,10 +31,10 @@ export function PathButton({ text, file, line, ui }: { text: string; file: strin
   );
 }
 
-/** Inline code, bold, links, images (![what](a path or address)); a path in code, or bare in the text, opens through the app (ui.openPath at its line; ui.openFolder on Ctrl+click) when it gives a way to. */
+/** Inline code, bold, italics, strikethrough, links, images (![what](a path or address)); a path in code, or bare in the text, opens through the app (ui.openPath at its line; ui.openFolder on Ctrl+click) when it gives a way to. */
 function inline(text: string, ui: ClaudeUi): ReactNode[] {
   const paths = (ui.openPath || ui.openFolder) && !ui.phone;
-  return text.split(/(!\[[^\]\n]*\]\([^)\n]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s)>\]]+|(?<![\w\\/])[A-Za-z]:[\\/][^\s`*?"<>|()[\]]+)/g).map((t, i) => {
+  return text.split(INLINE).map((t, i) => {
     const img = /^!\[([^\]\n]*)\]\(([^)\n]+)\)$/.exec(t);
     if (img) return <Thumb key={i} pic={{ ref: mdSrc(img[2]), alt: img[1] || undefined }} size="lg" />;
     if (t.startsWith("`") && t.endsWith("`") && t.length > 2) {
@@ -49,41 +52,206 @@ function inline(text: string, ui: ClaudeUi): ReactNode[] {
           {bare[2]}
         </span>
       );
-    if (t.startsWith("**") && t.endsWith("**") && t.length > 4) return <strong key={i}>{t.slice(2, -2)}</strong>;
+    if (t.startsWith("**") && t.endsWith("**") && t.length > 4) return <strong key={i}>{inline(t.slice(2, -2), ui)}</strong>;
+    if (t.startsWith("~~") && t.endsWith("~~") && t.length > 4) return <del key={i}>{inline(t.slice(2, -2), ui)}</del>;
+    if (isItalic(t)) return <em key={i}>{inline(t.slice(1, -1), ui)}</em>;
     const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t);
-    const href = link ? link[2] : /^https?:\/\//.test(t) ? t : undefined;
+    // A bare address leaves the sentence's full stop or comma out: "http://localhost:1974." is a file name to Windows.
+    const bareUrl = link ? null : /^(https?:\/\/.*?)([.,;:!?'"]*)$/.exec(t);
+    const href = link ? link[2] : bareUrl?.[1];
     if (href)
       return (
-        <a key={i} href={href} onClick={(e) => (e.preventDefault(), ui.openLink(href))}>
-          {link ? link[1] : t}
-        </a>
+        <span key={i}>
+          <a href={href} onClick={(e) => (e.preventDefault(), ui.openLink(href))}>
+            {link ? link[1] : href}
+          </a>
+          {bareUrl?.[2]}
+        </span>
       );
     return t;
   });
 }
 
-function CodeBlock({ code }: { code: string }) {
+/** Copy, on a code block, a reply shown plain or a live markup block. */
+export function CopyChip({ text, className = "ck-chip ck-copy" }: { text: string; className?: string }) {
   const ui = useUi();
+  return (
+    <button
+      type="button"
+      className={className}
+      onClick={() =>
+        void ui.copy(text).then(
+          () => ui.toast("Copied"),
+          (e) => ui.toast(ui.errorText(e)),
+        )
+      }
+    >
+      Copy
+    </button>
+  );
+}
+
+function CodeBlock({ code }: { code: string }) {
   return (
     <div className="ck-codewrap">
       <pre className="ck-code">
         <code>{code}</code>
       </pre>
-      <button
-        type="button"
-        className="ck-chip ck-copy"
-        onClick={() =>
-          void ui.copy(code).then(
-            () => ui.toast("Copied"),
-            (e) => ui.toast(ui.errorText(e)),
-          )
-        }
-      >
-        Copy
-      </button>
+      <CopyChip text={code} />
     </div>
   );
 }
+
+/** A reply as Claude wrote it, its markdown not drawn. */
+export function PlainText({ text }: { text: string }) {
+  return (
+    <div className="ck-codewrap">
+      <pre className="ck-plain">{text}</pre>
+      <CopyChip text={text} />
+    </div>
+  );
+}
+
+/** An html or svg block drawn live (markup.tsx), or as its code (its Code chip). */
+function LiveBlock({ code, lang }: { code: string; lang: "html" | "svg" }) {
+  const [asCode, setAsCode] = useState(false);
+  return (
+    <div className="ck-markupwrap">
+      {asCode ? (
+        <pre className="ck-code">
+          <code>{code}</code>
+        </pre>
+      ) : (
+        <MarkupBlock code={code} lang={lang} />
+      )}
+      <div className="ck-markupchips">
+        <button type="button" className="ck-chip" onClick={() => setAsCode(!asCode)}>
+          {asCode ? "Preview" : "Code"}
+        </button>
+        <CopyChip text={code} className="ck-chip" />
+      </div>
+    </div>
+  );
+}
+
+function ListView({ list, ui }: { list: List; ui: ClaudeUi }) {
+  const items = list.items.map((it, i) => {
+    const task = TASK.exec(it.text);
+    return (
+      <li key={i} className={task ? "ck-task" : undefined}>
+        {task ? (
+          <>
+            <input type="checkbox" checked={task[1] !== " "} readOnly tabIndex={-1} />
+            <span>{inline(task[2], ui)}</span>
+          </>
+        ) : (
+          inline(it.text, ui)
+        )}
+        {it.sub && <ListView list={it.sub} ui={ui} />}
+      </li>
+    );
+  });
+  return list.ordered ? <ol>{items}</ol> : <ul className={list.items.some((it) => TASK.test(it.text)) ? "ck-tasks" : undefined}>{items}</ul>;
+}
+
+/** Claude's markdown, as far as a chat needs it: code blocks (html and svg drawn live), headings, lists, quotes, rules, tables, paragraphs, image carousels. Drawn again only when its text changes. */
+export const Prose = memo(function Prose({ text }: { text: string }) {
+  const ui = useUi();
+  const out: ReactNode[] = [];
+  const lines = text.split("\n");
+  let para: string[] = [];
+  let list: List | null = null;
+  const flush = () => {
+    if (para.length) out.push(<p key={out.length}>{inline(para.join("\n"), ui)}</p>);
+    if (list) out.push(<ListView key={out.length} list={list} ui={ui} />);
+    para = [];
+    list = null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = /^\s*```\s*([\w+-]*)/.exec(line);
+    if (fence) {
+      flush();
+      const body: string[] = [];
+      while (++i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i]);
+      const lang = fence[1].toLowerCase();
+      // Still being written (no closing fence yet), it stays code until it's whole.
+      const live = i < lines.length && (lang === "html" || lang === "svg") ? lang : undefined;
+      out.push(live ? <LiveBlock key={out.length} code={body.join("\n")} lang={live} /> : <CodeBlock key={out.length} code={body.join("\n")} />);
+      continue;
+    }
+    // A rule: three or more -, * or _ alone on a line.
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      flush();
+      out.push(<hr key={out.length} className="ck-rule" />);
+      continue;
+    }
+    // A quote: its lines, drawn as markdown of their own.
+    if (/^\s{0,3}>/.test(line)) {
+      flush();
+      const quoted = [line];
+      while (i + 1 < lines.length && /^\s{0,3}>/.test(lines[i + 1])) quoted.push(lines[++i]);
+      out.push(
+        <blockquote key={out.length} className="ck-quote">
+          <Prose text={quoted.map((q) => q.replace(/^\s{0,3}>\s?/, "")).join("\n")} />
+        </blockquote>,
+      );
+      continue;
+    }
+    // A table: a |…| row (its rule row may still be on its way as it streams), or any row with a pipe when a rule row follows it.
+    if (isRow(line) || (inTable(line) && i + 1 < lines.length && isRule(lines[i + 1]))) {
+      flush();
+      const rows = [line];
+      while (i + 1 < lines.length && inTable(lines[i + 1])) rows.push(lines[++i]);
+      out.push(<Table key={out.length} rows={rows} ui={ui} />);
+      continue;
+    }
+    // Two or more images in a row, blank lines between them or not: one carousel (picks.ts's imageRun). One stays a picture of its own.
+    const run = imageRun(lines, i);
+    if (run && run.pics.length > 1) {
+      flush();
+      out.push(<Carousel key={out.length} pics={run.pics} />);
+      i = run.end;
+      continue;
+    }
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    if (h) {
+      flush();
+      out.push(
+        <p key={out.length} className="ck-h">
+          {inline(h[1], ui)}
+        </p>,
+      );
+      continue;
+    }
+    const li = /^(\s*)([-*+•]|\d+[.)])\s+(.*)$/.exec(line);
+    if (li) {
+      const ordered = /\d/.test(li[2]);
+      const indent = li[1].replace(/\t/g, "    ").length;
+      if (para.length || (list && indent < list.indent + 2 && list.ordered !== ordered)) flush();
+      list ??= { ordered, indent, items: [] };
+      place(list, indent, ordered).items.push({ text: li[3] });
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    if (list) {
+      // A wrapped list item: onto the last item, however deep.
+      if (/^\s{2,}/.test(line)) {
+        let at: List = list;
+        while (at.items[at.items.length - 1]?.sub) at = at.items[at.items.length - 1].sub!;
+        at.items[at.items.length - 1].text += ` ${line.trim()}`;
+        continue;
+      }
+      flush();
+    }
+    para.push(line);
+  }
+  flush();
+  return <div className="ck-prose">{out}</div>;
+});
 
 /** A table row, by its pipes: `| a | b |`, or `a | b` under a rule row. */
 const isRow = (line: string) => /^\s*\|.*\|\s*$/.test(line);
@@ -133,81 +301,3 @@ function Table({ rows, ui }: { rows: string[]; ui: ClaudeUi }) {
     </div>
   );
 }
-
-/** Claude's markdown, as far as a chat needs it: code blocks, headings, lists, tables, paragraphs, image carousels. Drawn again only when its text changes. */
-export const Prose = memo(function Prose({ text }: { text: string }) {
-  const ui = useUi();
-  const out: ReactNode[] = [];
-  const lines = text.split("\n");
-  let para: string[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
-  const flush = () => {
-    if (para.length) out.push(<p key={out.length}>{inline(para.join("\n"), ui)}</p>);
-    if (list) {
-      const items = list.items.map((it, i) => <li key={i}>{inline(it, ui)}</li>);
-      out.push(list.ordered ? <ol key={out.length}>{items}</ol> : <ul key={out.length}>{items}</ul>);
-    }
-    para = [];
-    list = null;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      flush();
-      const body: string[] = [];
-      while (++i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i]);
-      out.push(<CodeBlock key={out.length} code={body.join("\n")} />);
-      continue;
-    }
-    // A table: a |…| row (its rule row may still be on its way as it streams), or any row with a pipe when a rule row follows it.
-    if (isRow(line) || (inTable(line) && i + 1 < lines.length && isRule(lines[i + 1]))) {
-      flush();
-      const rows = [line];
-      while (i + 1 < lines.length && inTable(lines[i + 1])) rows.push(lines[++i]);
-      out.push(<Table key={out.length} rows={rows} ui={ui} />);
-      continue;
-    }
-    // Two or more images in a row, blank lines between them or not: one carousel (picks.ts's imageRun). One stays a picture of its own.
-    const run = imageRun(lines, i);
-    if (run && run.pics.length > 1) {
-      flush();
-      out.push(<Carousel key={out.length} pics={run.pics} />);
-      i = run.end;
-      continue;
-    }
-    const h = /^#{1,6}\s+(.*)$/.exec(line);
-    if (h) {
-      flush();
-      out.push(
-        <p key={out.length} className="ck-h">
-          {inline(h[1], ui)}
-        </p>,
-      );
-      continue;
-    }
-    const li = /^\s*([-*•]|\d+[.)])\s+(.*)$/.exec(line);
-    if (li) {
-      const ordered = /\d/.test(li[1]);
-      if (para.length || (list && list.ordered !== ordered)) flush();
-      list ??= { ordered, items: [] };
-      list.items.push(li[2]);
-      continue;
-    }
-    if (!line.trim()) {
-      flush();
-      continue;
-    }
-    if (list) {
-      // A wrapped list item.
-      if (/^\s{2,}/.test(line)) {
-        list.items[list.items.length - 1] += ` ${line.trim()}`;
-        continue;
-      }
-      flush();
-    }
-    para.push(line);
-  }
-  flush();
-  return <div className="ck-prose">{out}</div>;
-});
-

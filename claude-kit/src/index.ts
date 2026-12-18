@@ -7,6 +7,11 @@
 export type {
   AppPage,
   AskDecision,
+  AudioBytesOut,
+  AudioIn,
+  ChatVoice,
+  ScreenContext,
+  SentContext,
   BlockAnswer,
   BlockSpec,
   BlockState,
@@ -36,4 +41,6 @@ export type {
   ThumbSize,
 } from "./types.js";
 export { applyChat, applyChats, applyStream, diffItems } from "./patch.js";
+export { speakable, speechChunks } from "./speech.js";
+export { Vad, SPEECH_RATE, downsample, joinFrames, rms, speechWav, wavBytes, type VadOptions } from "./audio.js";
 export { MODES, chatWord, chatsWord, chatsSignal, modelName, toolLabel, needsSignIn, showPath, folderName, relTime, isScheduled, runningJobs, nextScheduled, whenWord } from "./words.js";

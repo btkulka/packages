@@ -6,14 +6,38 @@
 export { ClaudeProvider, claudeToast, useClaude, useStore, useTransport, useUi, type ClaudeUi, type Mention, type Where } from "./context.js";
 export { ClaudeWidget, ClaudeFab, ClaudeDrawer, askClaude } from "./widget.js";
 export { ClaudePanel, ClaudeChat, More } from "./panel.js";
+export { ClaudeDesk } from "./desk.js";
 export { ChatView, ChatStrip, NameField, renameChat, useRenaming } from "./chat.js";
 export { PastChats } from "./past.js";
 export { Prose } from "./prose.js";
 export { Thumb, Lightbox, Carousel, CarouselView, prepare, type Pic, type Pending } from "./images.js";
 export { CameraBox, CameraIcon, cameraError, camerasReachable, listCameras, useHasCamera, webcamStill } from "./camera.js";
+export { useClaudeContext, setClaudeContext, clearClaudeContext, useScreenContext } from "./screen.js";
+export {
+  Mic,
+  Level,
+  MicIcon,
+  TalkIcon,
+  SpeakerIcon,
+  micReachable,
+  micError,
+  browserVoices,
+  canSpeak,
+  speaker,
+  useSpeaking,
+  useDictation,
+  useVoiceMode,
+  phaseWord,
+  VOICE_CONTEXT,
+  type VoicePick,
+  type VoicePhase,
+  type SpeakState,
+  type DictationState,
+} from "./voice.js";
 export { BlockFrame, BlockRow, BlocksContext, blockComponent, registerBlock, type BlockComponent, type BlockProps } from "./blocks.js";
 export { pickText, picksIn } from "./picks.js";
 export { MenuButton } from "./menu.js";
+export { skinProps, useSkin, type ClaudeTheme } from "./skin.js";
 export { ClaudeMark, builtIns, type Components, type MenuItem, type ButtonProps, type TooltipProps, type MenuProps, type SegmentedControlProps, type SearchFieldProps } from "./primitives.js";
 export { createClaudeStore, httpTransport, type ClaudeSnapshot, type ClaudeStore } from "../client/index.js";
 export * from "../index.js";

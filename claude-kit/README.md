@@ -3,11 +3,14 @@
 Claude Code chats in any of Ben's apps, the way the Benhäus panel has them. Each chat is a standing Claude Code session (Agent SDK) with Ben's own sign-in, settings, CLAUDE.md files, skills and MCP servers, plus the app's own MCP server, so the chat can act on the app. You get:
 
 - **asks**: Allow, Always allow or Deny, before edits and commands
-- **modes and models**
+- **modes and models**, with a divider in the conversation where the model changed (a `model` row, from the replies' own model, so it holds when a chat is read back)
+- **replies' markdown**: headings, lists (nested, task lists), quotes, rules, tables, code with Copy, bold, italics, strikethrough, links, and `html` / `svg` code blocks drawn live in a sandboxed frame with no scripts (Code and Copy on each). Each reply's `</>` button shows it as written; `ui.plainText` shows every reply that way
 - **images** pasted, dropped, returned by tools or shown in replies, with a lightbox
 - **photos from a webcam**: with a camera plugged in, the composer's camera button opens its live picture, Take photo, then Retake or Attach
 - **carousels to pick from**: two or more images in a row in a reply
 - **blocks**: Claude asks with `await_feedback` (pick images, one carousel or grouped; choose; confirm; a form; an app's own page) or AskUserQuestion, and waits for the answer ([chat-blocks](../chat-blocks))
+- **the page's context**: what's on screen, as chips over the box that go with the next message (and wait until it changes once Claude has it); the person can leave one out
+- **voice**: a mic in the box for dictation, a hands-free voice mode (say something, hear the reply, carry on), and Read aloud on every reply. Speech to text runs on this machine with whisper.cpp (`@btkulka/claude-kit/voice`)
 - **several chats** as chips
 - **Past chats**: picks up any conversation Claude Code kept, the app's own or a terminal's
 - **Continue in terminal**
@@ -19,6 +22,7 @@ It was lifted out of Benhäus (`src/main/claude.ts`, `shell/ClaudePanel.tsx`), a
 |---|---|---|
 | `@btkulka/claude-kit` | anywhere | Types, the change protocol (`applyChat`, `applyChats`, `applyStream`, `diffItems`), `MODES`, `chatWord`, `chatsWord`, `modelName`. |
 | `@btkulka/claude-kit/host` | Node | `ChatHost`: the chats and their sessions. Also `ImageStore` and `transcriptTail`. |
+| `@btkulka/claude-kit/voice` | Node | `whisperCpp()`: the host's speech to text, local and free (whisper.cpp). `voiceDir()`, `bestModel()`. |
 | `@btkulka/claude-kit/electron/main` | Electron main | `attachIpc(host, …)` puts the host on IPC. `nativeImageTools(nativeImage)` gives thumbnails and downscaling. |
 | `@btkulka/claude-kit/electron/preload` | preload | `claudeBridge(ipcRenderer)`: the IPC as a `ClaudeTransport`, to expose to the page. |
 | `@btkulka/claude-kit/http` | Node server | `httpHandler(host)`: RPC, Server-Sent Events, images, and the element's files under `/claude`. |
@@ -38,7 +42,7 @@ const host = new ChatHost({
   sdk: () => import("@anthropic-ai/claude-agent-sdk"),
   dataDir: join(app.getPath("userData")),          // claude-chats.json and chat-images/ go here
   app: "orange-friction/0.1.0",                    // Claude Code's client id
-  folder: "D:/source/orange-friction",             // where new chats work: usually the app's repo
+  folder: "D:/source/clients/orange-friction",             // where new chats work: usually the app's repo
   systemPrompt: "You're the Claude drawer in Orange Friction, Ben's hub for … Its MCP tools (orange-friction) read and change what's on screen.",
   mcpServers: { "orange-friction": { type: "http", url: "http://127.0.0.1:4410/mcp" } },
 });
@@ -63,7 +67,8 @@ Options worth knowing:
   - `intro` replaces the empty chat's line ("with your skills, CLAUDE.md files and MCP servers"), which isn't true of a host that leaves them out.
 
   None of this keeps out Ben's settings and MCP servers. For that, pass `queryOptions: () => ({ settingSources: ["project"], extraArgs: { "strict-mcp-config": null } })`, and add PreToolUse `hooks` for which commands and paths are allowed.
-- **`augment(text, chat)`**: the app's own context for a message, from its words, sent to Claude ahead of them in the context tag, out of sight. Benhäus uses it for @ tags: it names the apps a message tags and tells Claude to load their context.
+- **`augment(text, chat, { context })`**: the app's own context for a message, from its words, sent to Claude ahead of them in the context tag, out of sight. Benhäus uses it for @ tags: it names the apps a message tags and tells Claude to load their context. It can be async, and it can return more than words: `{ text, label, images, files }` (a screenshot of the page, a record's file). Its images go after the person's, its files are listed as paths, and neither shows as the person's; `label` is a tag under the message ("From the app" without one; plain words alone get none). `context` is what the page sent (below). An augment that throws, or takes longer than **`augmentMs`** (5 s), is left out with a note, and the message goes. Messages sent while one waits on its augment wait behind it, so they reach Claude in order.
+- **`voice`**: speech to text for the screens' mic, and optionally a voice to read replies aloud: `{ transcribe(audio, { chat }), speak?(text, { chat }), warm?(), dispose?() }`. `whisperCpp()` is a ready one (below). Without `speak`, the screens read replies with the browser's voices. `host.end()` calls `dispose`.
 - **`contextTag`** (`"app-context"`), **`fromTag`** (`"sent-from"`), **`person`** (`"The user"`), **`folderHint`**, **`file`**, **`legacyFile`**, **`env`**, **`unseenMs`**, **`idleMs`**.
 
 Methods match what the screens call: `state`, `start`, `seen`, `send`, `stop`, `newChat`, `select`, `close`, `answer`, `terminal`, `configure`, `past`, `load`, `image`. There are also `on(listener)`, plus `letIdleGo(all)`, `defaultsChanged(patch)`, `restartStopped()`, `dropSessions()`, `end()` and `dispose()`. Call `host.end()` when the app quits.
@@ -164,8 +169,48 @@ Vite apps link the package's `dist/`, which resolves `react` from `D:\source\pac
 
 The screens draw blocks with `BlockFrame` and a component per kind. Built in: `pick` (on `CarouselView`, the carousel without the markdown's message), `choice`, `confirm`, `form`, `questions`, `tally` (steppers that repeat when held, with the change from last time), `when` (a calendar, then times) and `stats` (tiles with sparklines, bars, a calendar heatmap; shown, never waited on). An Other option draws with its own text box. Add your own with `registerBlock(kind, Component)`, which gets `{ block, live, answer }`. The frame's look is chat-blocks' `frame.css`, which `styles.css` carries.
 
+**Skins.** `<ClaudeProvider theme={…}>` takes a `ClaudeTheme`, the app's own skin: `{ id, vars?, className?, scheme? }`. Every root the kit draws wears it, the portalled ones too (menus, the lightbox, the camera, toasts), which a rule on the app's wrapper can't reach: `vars` (any `--ck-*`) inline, `className` for the app's own rules (a backdrop, glass), `data-ck-skin="<id>"` to select it by, and `scheme` as `data-ck-theme`. The look lives in the app; the kit only carries it. Keep the theme stable (a module constant). A root the app builds by hand takes it with `skinProps(theme, "ck-root ck-…")`; `useSkin()` reads it. Benhäus's skin is `src/renderer/src/claudeSkin.ts` there.
+
 **Theming.** Set any `--ck-*` variable on `.ck-root` (or deeper). The defaults are wrapped in `:where()`, so any rule wins. The main ones: `--ck-ink`, `--ck-ink-2`, `--ck-ink-3`, `--ck-surface`, `--ck-surface-2`, `--ck-surface-3`, `--ck-stroke`, `--ck-stroke-strong`, `--ck-selected`, `--ck-picked` (a carousel pick's outline and check), `--ck-accent`, `--ck-accent-ink`, `--ck-live`, `--ck-alert`, `--ck-font`, `--ck-mono`, `--ck-z`.
+
+## The page's context
+
+What's on screen goes to Claude with the person's message, out of sight, so "what's missing here?" means something. The page says what it shows, and the composer shows each part as a chip over the box:
+
+```tsx
+import { useClaudeContext } from "@btkulka/claude-kit/react";
+useClaudeContext(release && { id: "release", label: `Release: ${release.title}`, text: describe(release) });
+```
+
+Outside a component, `setClaudeContext(part)` (it returns the removal) and `clearClaudeContext(id?)`; with the element, `el.setContext([parts])` or `window.dispatchEvent(new CustomEvent("claude-kit:context", { detail: [parts] }))`. A part is `{ id, label, text, always? }`: the same `id` replaces it.
+
+A lit chip goes with the next message. After that it's dim with a check (Claude has it) and doesn't go again until its `text` changes, unless it's `always` (a short standing note). Pressing a lit chip leaves it out until it changes; pressing a dim one sends it again. What went is a tag under the message (`ChatItem.context`, its labels), read back from the transcript too.
+
+It travels in the context tag with the app's `augment`, each part `<on-screen label="…">text</on-screen>` after a line saying it's what's on screen. Over the transports it's `send`'s fifth argument (`SentContext[]`); the host's own `send` takes it sixth, after `from`, which only the app's main side may say. A transport of an app's own (Benhäus's `window.benhaus.chat`) has to pass it through for the chips to mean anything.
+
+## Voice
+
+Three things, all off until the host has a `voice` that transcribes (`ChatsState.voice`) and the page can reach a mic (localhost or https; Electron allows `media` unless the app has a permission handler, which then has to allow audio):
+
+- **Dictate**: the mic in the box. Click, talk, click again (or hold it while you talk): the words land in the box at the caret, to look over and send. Enter finishes too, Esc throws it away.
+- **Voice mode**: the button beside it. It listens; once the person pauses (about a second of quiet: `Vad` in `audio.ts`) what they said is transcribed and sent, with a `Voice` part (`VOICE_CONTEXT`) telling Claude it was spoken and its reply will be read aloud. Each reply is read as it lands, then it listens again. It doesn't listen while Claude works or speaks, so it never hears itself. An ask is read out and answered with yes or no; a waiting block is read out and answered in words. A band over the box says what it's doing, with Skip, Pause and End.
+- **Read aloud**: a speaker at each reply's corner. Replies are read as `speakable()` says them: code, tables and drawings become a line saying they're in the chat, paths their file's name, links "a link".
+
+On a desktop the mic and voice mode's button sit in the box, at its bottom right; on a phone, in the row under it.
+
+Speech to text, on this machine and free, with whisper.cpp:
+
+```ts
+import { whisperCpp } from "@btkulka/claude-kit/voice";
+new ChatHost({ …, voice: whisperCpp({ prompt: "Benhäus, NHI, Claude Code" }) });
+```
+
+`npm run voice:setup` in this folder (or `node node_modules/@btkulka/claude-kit/scripts/voice-setup.mjs`) puts whisper.cpp and a model in `%LOCALAPPDATA%\claude-kit\voice` (`CLAUDE_KIT_VOICE_DIR` moves it), once per machine: the CUDA build and large-v3-turbo with an NVIDIA card, else the CPU build and small.en (`--cpu`, `--model base.en`). On a Mac, `brew install whisper-cpp`, then `--models-only`. `whisperCpp` keeps a whisper-server up while it's used (its model loaded), started as a mic opens (`warmVoice`) and stopped after `idleMs` (10 minutes) or with the host, so a clip takes a fraction of a second on a GPU. `server: false` runs whisper-cli for each clip instead. `prompt` is words to expect (names, jargon); `language` is `"en"` unless given.
+
+The screens send 16 kHz mono WAV (`speechWav`), so the host needs no ffmpeg. Over HTTP it's `POST /claude/transcribe?chat=…` with the audio as the body (`audio/*` only) and `POST /claude/speak` with `{ text, chat }`; over IPC, `claude:transcribe`, `claude:speak` and `claude:warmVoice`.
+
+Replies are read by the browser's voices (`speechSynthesis`: the system's) unless the host has a `speak`, whose audio the screens play (the page's CSP then needs `media-src blob:`). `ui.voice` picks the browser's voice by name and its speed (`{ name, rate }`); a natural one in the page's language is the default. `ui.mic: false` (the element's `mic="off"`) leaves the mic out.
 
 ## Working on it
 
-`npm run build` runs tsc for both builds, then `scripts/assets.mjs`, which copies the CSS and bundles the element with esbuild. `npm test` runs the patch tests, the carousel's rules (`src/react/picks.test.ts`), plus host, block and HTTP tests on a fake Agent SDK. `npm run typecheck` also checks the element.
+`npm run build` runs tsc for both builds, then `scripts/assets.mjs`, which copies the CSS and bundles the element with esbuild. `npm test` runs the patch tests, the carousel's rules (`src/react/picks.test.ts`), the markdown's (`src/react/markdown.test.ts`), the speech and audio helpers (`src/speech.test.ts`) and whisperCpp's (`src/voice/voice.test.ts`), plus host, block, context, voice and HTTP tests on a fake Agent SDK. `npm run typecheck` also checks the element.

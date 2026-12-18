@@ -1,7 +1,8 @@
 import { createRoot, type Root } from "react-dom/client";
 import { httpTransport } from "../client/index.js";
-import type { NewChatOptions } from "../types.js";
+import type { NewChatOptions, ScreenContext } from "../types.js";
 import { ClaudeProvider } from "../react/context.js";
+import { clearClaudeContext, setClaudeContext } from "../react/screen.js";
 import { askClaude, ClaudeWidget } from "../react/widget.js";
 // The stylesheet as text (esbuild's text loader), for the shadow root.
 import kit from "../styles.css";
@@ -20,18 +21,22 @@ ${frame}`;
 //
 // Attributes: base (the http handler's path, "/claude"), variant ("drawer" or
 // "float"), hotkey ("ctrl+shift+k"), title ("Claude"), theme ("light", "dark",
-// or the system's), width (px). Methods: open(options?), close(), toggle().
+// or the system's), width (px), mic ("off": no mic even when the host
+// transcribes). Methods: open(options?), close(), toggle(), and
+// setContext(parts) for what's on the page ({ id, label, text, always? } each,
+// or [] for none): chips over the box that go with the next message.
 // Theming: any --ck-* variable the page sets on the element (in a media query
 // too, like --ck-fab-bottom above a tab bar) reaches the widget inside.
 // From script anywhere: window.dispatchEvent(new CustomEvent("claude-kit:open",
-// { detail: { text, context, about } })).
+// { detail: { text, context, about } })), and "claude-kit:context" with the
+// parts as its detail.
 
 /** Every --ck-* variable the stylesheet uses: the ones a page may set on the element. */
 const VARS = [...new Set(css.match(/--ck-[a-z0-9-]+/g) ?? [])];
 
 class ClaudeWidgetElement extends HTMLElement {
   // style too: a page setting --ck-* inline (hiding the button while its own sheet is open) takes effect at once.
-  static observedAttributes = ["base", "variant", "hotkey", "title", "theme", "width", "style"];
+  static observedAttributes = ["base", "variant", "hotkey", "title", "theme", "width", "style", "mic"];
   private root?: Root;
   private shell?: HTMLDivElement;
   private portal?: HTMLDivElement;
@@ -66,6 +71,7 @@ class ClaudeWidgetElement extends HTMLElement {
     shadow.append(style, this.hostVars, this.shell, this.portal);
     this.root = createRoot(this.shell);
     window.addEventListener("resize", this.onResize);
+    window.addEventListener("claude-kit:context", this.onContext);
     this.draw();
   }
 
@@ -74,6 +80,7 @@ class ClaudeWidgetElement extends HTMLElement {
     queueMicrotask(() => {
       if (this.isConnected || !this.root) return;
       window.removeEventListener("resize", this.onResize);
+      window.removeEventListener("claude-kit:context", this.onContext);
       this.root.unmount();
       this.root = undefined;
     });
@@ -90,6 +97,14 @@ class ClaudeWidgetElement extends HTMLElement {
   close() {
     askClaude(false);
   }
+
+  /** What's on the page, as chips over the box: the whole set, in place of the last ([] for none). */
+  setContext(parts: ScreenContext[] | ScreenContext | null | undefined) {
+    clearClaudeContext();
+    for (const p of Array.isArray(parts) ? parts : parts ? [parts] : []) if (p?.id && p.label && p.text) setClaudeContext(p);
+  }
+
+  private onContext = (e: Event) => this.setContext((e as CustomEvent<ScreenContext[] | ScreenContext>).detail);
 
   toggle() {
     const open = localStorage.getItem("claude-kit:open") === "1";
@@ -115,7 +130,7 @@ class ClaudeWidgetElement extends HTMLElement {
     const width = Number(this.getAttribute("width")) || undefined;
     const portal = this.portal!;
     this.root!.render(
-      <ClaudeProvider transport={this.transport} ui={{ title: this.getAttribute("title") || "Claude", portal: () => portal }}>
+      <ClaudeProvider transport={this.transport} ui={{ title: this.getAttribute("title") || "Claude", portal: () => portal, mic: this.getAttribute("mic") !== "off" }}>
         <ClaudeWidget variant={this.getAttribute("variant") === "float" ? "float" : "drawer"} hotkey={this.getAttribute("hotkey") ?? undefined} width={width} />
       </ClaudeProvider>,
     );

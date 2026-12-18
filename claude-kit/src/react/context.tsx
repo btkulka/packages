@@ -4,12 +4,14 @@ import { createClaudeStore, type ClaudeSnapshot, type ClaudeStore } from "../cli
 import type { ChatItem, ChatJob, ChatState, ClaudeMode, ClaudeTransport } from "../types.js";
 import { relTime, showPath } from "../words.js";
 import { builtIns, type Components, type MenuItem } from "./primitives.js";
+import { SkinContext, skinProps, type ClaudeTheme } from "./skin.js";
+import type { VoicePick } from "./voice.js";
 
 // What every screen shares: the transport to the host, the store of chats,
 // and the app's say over how things look and what clicks do (`ui`).
 
 /** Where a chat is drawn: the panel or drawer, a page or tab of its own, or that popped out into a window of its own. */
-export type Where = "panel" | "tab" | "window";
+export type Where = "panel" | "tab" | "window" | "desk";
 
 /** Something the person can tag with @ in the box (Benhäus: an app, a Todoist task). Picked, `@name` (or `@tag`) goes in the message; the host's `augment` reads it there. */
 export interface Mention {
@@ -40,6 +42,8 @@ export interface ClaudeUi {
   /** A path in a reply, Ctrl-clicked (or middle-clicked): show it where files live (Explorer, Finder). Given this, bare paths in a reply are buttons too. */
   openFolder?(path: string): void;
   copy(text: string): Promise<void>;
+  /** Replies shown as Claude wrote them, their markdown (and html blocks) not drawn; a reply's </> button flips just that one. */
+  plainText?: boolean;
   /** A touch screen: Enter is a new line, the mode is one chip, nothing grabs focus. */
   phone: boolean;
   /** Claude Code isn't signed in: given this, the chat offers Sign in. */
@@ -61,6 +65,10 @@ export interface ClaudeUi {
   jobIcons?(job: ChatJob, chat: ChatState): ReactNode;
   /** What @ in the box offers to tag, read as the menu opens. Given this, @ opens it and tagged names stand out in sent messages. */
   mentions?(): Mention[];
+  /** The browser's voice that reads replies aloud (one of speechSynthesis.getVoices()' names) and how fast (1 is normal). Left out: a natural one in the page's language, a touch quick. */
+  voice?: VoicePick;
+  /** false: no mic in the box, even with a host that transcribes. */
+  mic?: boolean;
   /** A path as the app shows paths. */
   showPath(path: string): string;
   relTime(iso: string): string;
@@ -122,7 +130,7 @@ export function claudeToast(text: string) {
   }, 3200);
 }
 
-function Toasts({ portal }: { portal: () => HTMLElement }) {
+function Toasts({ portal, skin }: { portal: () => HTMLElement; skin?: ClaudeTheme }) {
   const [list, setList] = useState<Toast[]>(toasts);
   useEffect(() => {
     toastSubs.add(setList);
@@ -130,7 +138,7 @@ function Toasts({ portal }: { portal: () => HTMLElement }) {
   }, []);
   if (!list.length) return null;
   return createPortal(
-    <div className="ck-root ck-toasts" role="status" aria-live="polite">
+    <div {...skinProps(skin, "ck-root ck-toasts")} role="status" aria-live="polite">
       {list.map((t) => (
         <div key={t.id} className="ck-toast">
           {t.text}
@@ -167,7 +175,8 @@ const defaults: Omit<ClaudeUi, "components"> = {
  * claudeBridge), httpTransport("/claude"), or Benhäus's window.benhaus.chat.
  * `store` is for an app that keeps the chats in its own store already.
  */
-export function ClaudeProvider({ transport, store, ui, children }: { transport: ClaudeTransport; store?: ClaudeStore; ui?: Partial<ClaudeUi>; children: ReactNode }) {
+/** `theme`: the app's skin (skin.tsx), worn by every root the kit draws. Keep it stable (a module constant or useMemo). */
+export function ClaudeProvider({ transport, store, ui, theme, children }: { transport: ClaudeTransport; store?: ClaudeStore; ui?: Partial<ClaudeUi>; theme?: ClaudeTheme; children: ReactNode }) {
   const own = useMemo(() => store ?? createClaudeStore(transport), [transport, store]);
   const merged = useMemo(() => {
     const u = { ...defaults, ...ui, components: ui?.components ?? {} } as ClaudeUi;
@@ -176,8 +185,10 @@ export function ClaudeProvider({ transport, store, ui, children }: { transport: 
   const value = useMemo(() => ({ transport, store: own, ui: merged }), [transport, own, merged]);
   return (
     <ClaudeContext.Provider value={value}>
-      {children}
-      {!ui?.toast && <Toasts portal={merged.portal} />}
+      <SkinContext.Provider value={theme}>
+        {children}
+        {!ui?.toast && <Toasts portal={merged.portal} skin={theme} />}
+      </SkinContext.Provider>
     </ClaudeContext.Provider>
   );
 }

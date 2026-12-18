@@ -5,9 +5,9 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readablePath } from "./blockfiles.js";
-import { ChatHost, pathsIn } from "./host.js";
+import { ChatHost, pathsIn, type ChatHostOptions } from "./host.js";
 import { nextCron } from "./cron.js";
-import { fromWrapper, rowMaker } from "./items.js";
+import { contextWrapper, fromWrapper, rowMaker } from "./items.js";
 import type { AgentSdk, CanUseToolLike, QueryLike, SdkMessage, SdkUserMessage, SlashCommandLike } from "./sdk.js";
 import type { ClaudeEvent } from "../types.js";
 import { httpHandler } from "../http/index.js";
@@ -66,12 +66,21 @@ function fakeSdk(o: { tools?: boolean; commands?: SlashCommandLike[] } = {}) {
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 function setup(
-  o: { tools?: boolean; blocks?: boolean; commands?: SlashCommandLike[]; augment?: (text: string) => string | undefined; signIn?: () => Promise<string | void>; signOut?: () => Promise<string | void> } = {},
+  o: {
+    tools?: boolean;
+    blocks?: boolean;
+    commands?: SlashCommandLike[];
+    augment?: ChatHostOptions["augment"];
+    augmentMs?: number;
+    voice?: ChatHostOptions["voice"];
+    signIn?: () => Promise<string | void>;
+    signOut?: () => Promise<string | void>;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "claude-kit-"));
   const { sdk, queries, tools } = fakeSdk(o);
   const events: ClaudeEvent[] = [];
-  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment, signIn: o.signIn, signOut: o.signOut });
+  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment, augmentMs: o.augmentMs, voice: o.voice, signIn: o.signIn, signOut: o.signOut });
   host.on((e) => events.push(e));
   return { host, queries, events, tools, done: () => (host.dispose(), rmSync(dir, { recursive: true, force: true })) };
 }
@@ -719,6 +728,22 @@ describe("ChatHost blocks", () => {
     assert.equal(blocks[2]?.reason, "Ben stopped this turn.");
   });
 
+  it("marks where the model changed in a transcript read back", () => {
+    const rows = rowMaker(() => undefined, (t) => t);
+    const say = (uuid: string, model: string, text: string) => ({ type: "assistant", uuid, message: { model, content: [{ type: "text", text }] } });
+    const items = rows.fromTranscript([
+      say("a1", "claude-opus-5-5", "one"),
+      say("a2", "claude-opus-5-5", "two"),
+      say("a3", "<synthetic>", "No response requested."),
+      say("a4", "claude-sonnet-5-5", "three"),
+    ] as never);
+    assert.deepEqual(
+      items.map((i) => (i.kind === "model" ? `${i.from}>${i.to}` : i.kind)),
+      ["claude", "claude", "claude", "claude-opus-5-5>claude-sonnet-5-5", "claude"],
+    );
+    assert.equal(rows.lastModel([say("a1", "claude-opus-5-5", "x"), say("a2", "<synthetic>", "y")] as never), "claude-opus-5-5");
+  });
+
   it("stamps a tool row read back with when its result came", () => {
     const rows = rowMaker(() => undefined, (t) => t);
     const items = rows.fromTranscript([
@@ -890,6 +915,221 @@ describe("httpHandler", () => {
   });
 });
 
+/** A 1×1 PNG, for images that go with a message. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const textOf = (content: unknown) => (typeof content === "string" ? content : String((content as { type: string; text?: string }[]).find((b) => b.type === "text")?.text));
+const hostRows = () => {
+  const ctx = contextWrapper("app-context");
+  return rowMaker((s) => (s?.data ? { id: s.data.slice(0, 8), type: s.media_type ?? "image/png" } : undefined), ctx.strip, fromWrapper("sent-from").read, ctx.read);
+};
+
+describe("ChatHost context", () => {
+  it("sends the page's context with a message, out of sight, its labels under it and read back from the transcript", async () => {
+    const { host, queries, done } = setup();
+    try {
+      await host.send("what's left on this?", undefined, undefined, undefined, undefined, [
+        { label: "Release: Night Drive", text: "Night Drive, out March 3. Master: missing." },
+        { label: "  ", text: "unnamed part" },
+        { label: "Empty", text: "  " },
+      ]);
+      await tick();
+      const said = textOf(queries[0].got[0].message.content);
+      assert.equal(
+        said,
+        `<app-context>\nOn screen as this was sent:\n\n<on-screen label="Release: Night Drive">\nNight Drive, out March 3. Master: missing.\n</on-screen>\n\n<on-screen label="On screen">\nunnamed part\n</on-screen>\n</app-context>\n\nwhat's left on this?`,
+      );
+      const row = host.chatState().items[0];
+      assert.equal(row.kind === "you" && row.text, "what's left on this?");
+      assert.deepEqual(row.kind === "you" && row.context, ["Release: Night Drive", "On screen"]);
+      const back = hostRows().fromTranscript([{ type: "user", uuid: "u1", message: { content: said } }] as never);
+      assert.deepEqual(back.map((i) => i.kind === "you" && [i.text, i.context]), [["what's left on this?", ["Release: Night Drive", "On screen"]]]);
+    } finally {
+      done();
+    }
+  });
+
+  it("waits for an async augment, whose images go after the person's and aren't shown as theirs, read back too", async () => {
+    const seen: unknown[] = [];
+    const { host, queries, done } = setup({
+      augment: async (text, _chat, o) => {
+        seen.push(o.context);
+        await tick(10);
+        return text.includes("look") ? { text: "The release page, as it is now.", label: "Screenshot", images: [{ data: PNG, type: "image/png" }] } : undefined;
+      },
+    });
+    try {
+      await host.send("look at this", undefined, [{ data: PNG, type: "image/png", name: "mine.png" }], undefined, undefined, [{ label: "Tab", text: "Releases" }]);
+      await tick();
+      assert.deepEqual(seen, [[{ label: "Tab", text: "Releases" }]]);
+      const content = queries[0].got[0].message.content as { type: string; text?: string }[];
+      assert.deepEqual(
+        content.map((b) => b.type),
+        ["image", "image", "text"],
+      );
+      const said = textOf(content);
+      assert.match(said, /^<app-context>\n<from-app label="Screenshot">\nThe release page, as it is now\.\n<\/from-app>\n\nOn screen as this was sent:/);
+      assert.match(said, /The last image with this message is the app's context, not the person's\.\n<\/app-context>\n\nlook at this$/);
+      const row = host.chatState().items[0];
+      assert.equal(row.kind === "you" && row.images?.length, 1);
+      assert.deepEqual(row.kind === "you" && row.context, ["Screenshot", "Tab"]);
+      const back = hostRows().fromTranscript([{ type: "user", uuid: "u1", message: { content } }] as never);
+      const r = back[0];
+      assert.equal(r.kind === "you" && r.images?.length, 1);
+      assert.deepEqual(r.kind === "you" && r.context, ["Screenshot", "Tab"]);
+      // Nothing from it: the words go as they are.
+      await host.send("thanks");
+      await tick();
+      assert.equal(queries[0].got.at(-1)!.message.content, "thanks");
+    } finally {
+      done();
+    }
+  });
+
+  it("keeps messages in the order sent while one waits on its augment", async () => {
+    const { host, queries, done } = setup({ augment: async (text) => (text === "first" ? (await tick(60), "slow context") : "quick context") });
+    try {
+      const a = host.send("first");
+      const b = host.send("second");
+      await Promise.all([a, b]);
+      await tick();
+      assert.deepEqual(
+        queries[0].got.map((m) => textOf(m.message.content).replace(/^<app-context>[\s\S]*?<\/app-context>\s*/, "")),
+        ["first", "second"],
+      );
+      assert.deepEqual(
+        host.chatState().items.filter((i) => i.kind === "you").map((i) => i.kind === "you" && i.text),
+        ["first", "second"],
+      );
+    } finally {
+      done();
+    }
+  });
+
+  it("sends without an augment that takes too long or throws, and says so", async () => {
+    const { host, queries, done } = setup({
+      augmentMs: 30,
+      augment: (text) => {
+        if (text === "slow") return new Promise<undefined>(() => undefined);
+        throw new Error("no page");
+      },
+    });
+    try {
+      await host.send("slow");
+      await host.send("broken");
+      await tick();
+      assert.deepEqual(
+        queries[0].got.map((m) => m.message.content),
+        ["slow", "broken"],
+      );
+      const notes = host.chatState().items.filter((i) => i.kind === "note").map((i) => (i.kind === "note" ? i.text : ""));
+      assert.equal(notes.length, 2);
+      assert.match(notes[0], /took over/);
+      assert.match(notes[1], /left out: no page/);
+    } finally {
+      done();
+    }
+  });
+
+  it("gives a new chat's first message its augment when it's words, at once", async () => {
+    const { host, done } = setup({ augment: () => "Tagged: nothing." });
+    try {
+      const c = host.newChat({ text: "hi" });
+      assert.equal(c.items[0]?.kind, "you");
+      assert.notEqual(c.status, "off");
+    } finally {
+      done();
+    }
+  });
+});
+
+describe("ChatHost voice", () => {
+  it("says what its voice can do, and has none without one", () => {
+    const none = setup();
+    const both = setup({ voice: { transcribe: async () => "", speak: async () => ({ data: new Uint8Array([1]), type: "audio/wav" }) } });
+    try {
+      assert.equal(none.host.state().voice, undefined);
+      assert.deepEqual(both.host.state().voice, { listen: true, speak: true });
+    } finally {
+      none.done();
+      both.done();
+    }
+  });
+
+  it("transcribes audio however a transport carried it, and reads text aloud", async () => {
+    const heard: { bytes: number[]; type: string; chat?: string }[] = [];
+    const { host, done } = setup({
+      voice: {
+        transcribe: async (a, o) => (heard.push({ bytes: [...a.data], type: a.type, chat: o.chat?.id }), "  hello there "),
+        speak: async (text) => ({ data: new TextEncoder().encode(text), type: "audio/wav" }),
+      },
+    });
+    try {
+      const chat = host.chatState().id;
+      assert.equal(await host.transcribe({ data: new Uint8Array([1, 2, 3]), type: "audio/wav" }, chat), "hello there");
+      await host.transcribe({ data: { 0: 4, 1: 5 } });
+      await host.transcribe({ data: { type: "Buffer", data: [6] }, type: "audio/wav" });
+      await host.transcribe({ data: Buffer.from([7, 8]).toString("base64"), type: "audio/wav" });
+      assert.deepEqual(
+        heard.map((h) => h.bytes),
+        [[1, 2, 3], [4, 5], [6], [7, 8]],
+      );
+      assert.equal(heard[0].chat, chat);
+      assert.equal(heard[1].type, "audio/wav");
+      await assert.rejects(host.transcribe({ data: new Uint8Array(), type: "audio/wav" }), /empty/);
+      const spoken = await host.speak("Hi there.");
+      assert.equal(Buffer.from(spoken.bytes).toString(), "Hi there.");
+      await assert.rejects(host.speak("  "), /Nothing to read/);
+    } finally {
+      done();
+    }
+  });
+
+  it("refuses without a voice, and lets a voice go when the host ends", async () => {
+    let gone = 0;
+    const none = setup();
+    const some = setup({ voice: { transcribe: async () => "x", dispose: () => void gone++ } });
+    try {
+      await assert.rejects(none.host.transcribe({ data: new Uint8Array([1]) }), /no speech to text/);
+      await assert.rejects(some.host.speak("hi"), /no voice/);
+      some.host.end();
+      assert.equal(gone, 1);
+    } finally {
+      none.done();
+      some.done();
+    }
+  });
+
+  it("transcribes over HTTP (audio only), reads aloud, and takes a page's context with send but never where it was sent from", async () => {
+    const { host, queries, done } = setup({ voice: { transcribe: async (a) => `${a.data.length} bytes`, speak: async () => ({ data: new Uint8Array([82, 73, 70, 70]), type: "audio/wav" }) } });
+    const server = createServer(httpHandler(host));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/claude`;
+    try {
+      const t = (await (await fetch(`${base}/transcribe`, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: new Uint8Array(44) })).json()) as { ok: boolean; value: string };
+      assert.deepEqual(t, { ok: true, value: "44 bytes" });
+      assert.equal((await fetch(`${base}/transcribe`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: "hi" })).status, 415);
+      const s = await fetch(`${base}/speak`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "hello" }) });
+      assert.equal(s.headers.get("content-type"), "audio/wav");
+      assert.deepEqual([...new Uint8Array(await s.arrayBuffer())], [82, 73, 70, 70]);
+      const warm = (await (await fetch(`${base}/rpc`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method: "warmVoice", args: [] }) })).json()) as { ok: boolean };
+      assert.equal(warm.ok, true);
+      const sent = await fetch(`${base}/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method: "send", args: ["hi", null, null, null, [{ label: "Page", text: "Releases" }], "phone · spoofed"] }),
+      });
+      assert.equal(((await sent.json()) as { ok: boolean }).ok, true);
+      await tick();
+      const said = textOf(queries[0].got[0].message.content);
+      assert.match(said, /<on-screen label="Page">\nReleases\n<\/on-screen>/);
+      assert.doesNotMatch(said, /sent-from/);
+    } finally {
+      server.close();
+      done();
+    }
+  });
+});
+
 describe("nextCron and pathsIn", () => {
   it("finds the next minute a cron fires, in local time", () => {
     const from = new Date(2026, 10, 29, 14, 30).getTime(); // Sun Nov 29 2026, 2:30 PM
@@ -908,6 +1148,6 @@ describe("nextCron and pathsIn", () => {
   });
 
   it("finds absolute paths in text and leaves addresses out", () => {
-    assert.deepEqual(pathsIn('cd "D:\\source\\nhi-dashboard" && cat C:/x/y.txt; see https://a.b/c and /Users/ben/z.md.'), ["D:/source/nhi-dashboard", "C:/x/y.txt", "/Users/ben/z.md"]);
+    assert.deepEqual(pathsIn('cd "D:\\source\\music\\nhi\\nhi-dashboard" && cat C:/x/y.txt; see https://a.b/c and /Users/ben/z.md.'), ["D:/source/music/nhi/nhi-dashboard", "C:/x/y.txt", "/Users/ben/z.md"]);
   });
 });

@@ -4,6 +4,7 @@ import { chatsSignal, chatsWord } from "../words.js";
 import { useClaude, useStore, useTransport, useUi } from "./context.js";
 import { ClaudePanel } from "./panel.js";
 import { ClaudeMark } from "./primitives.js";
+import { skinProps, useSkin } from "./skin.js";
 
 // Plug and play: a floating button in the corner and the panel it opens, as a
 // drawer from the window's edge or a card above the button. askClaude() opens
@@ -27,7 +28,7 @@ export function ClaudeFab({ open, onClick, label }: { open?: boolean; onClick: (
   const signal = chatsSignal(list);
   const word = label ?? chatsWord(list, `${ui.title}: ask anything, or ask for code`);
   return (
-    <button type="button" className={`ck-root ck-fab${open ? " is-open" : ""}${signal ? ` is-${signal}` : ""}`} aria-label={word} title={word} aria-expanded={open} data-ck-fab="" onClick={onClick}>
+    <button type="button" {...skinProps(useSkin(), "ck-root ck-fab", [open && "is-open", signal && `is-${signal}`].filter(Boolean).join(" "))} aria-label={word} title={word} aria-expanded={open} data-ck-fab="" onClick={onClick}>
       <ClaudeMark size={26} />
       {signal && <span className={`ck-fab__dot is-${signal}`} />}
     </button>
@@ -40,6 +41,7 @@ export function ClaudeFab({ open, onClick, label }: { open?: boolean; onClick: (
  * an idle chat, closes it; menus, the lightbox and the button don't.
  */
 export function ClaudeDrawer({ open, onClose, variant = "drawer", width }: { open: boolean; onClose: () => void; variant?: "drawer" | "float"; width?: number }) {
+  const skin = useSkin();
   const box = useRef<HTMLDivElement>(null);
   const done = useRef(onClose);
   done.current = onClose;
@@ -66,7 +68,7 @@ export function ClaudeDrawer({ open, onClose, variant = "drawer", width }: { ope
 
   if (!open) return null;
   return (
-    <div ref={box} className={`ck-root ck-drawer ck-drawer--${variant}`} style={width ? { width } : undefined}>
+    <div ref={box} {...skinProps(skin, "ck-root ck-drawer", `ck-drawer--${variant}`, width ? { width } : undefined)}>
       <ClaudePanel onHide={onClose} />
     </div>
   );

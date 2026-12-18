@@ -30,12 +30,16 @@ import type {
   ChatLimits,
   ChatSettings,
   ChatVerbosity,
+  ChatVoice,
+  AudioBytesOut,
+  SentContext,
 } from "../types.js";
+import { asBytes } from "../bytes.js";
 import { fileType, MAX_FILE_BYTES, readablePath } from "./blockfiles.js";
 import { FileStore } from "./files.js";
 import { ImageStore, type ImageTools } from "./images.js";
 import { ASK_TOOL, BLOCK_SERVER, BLOCK_TOOL, BLOCK_TOOL_DESCRIPTION, BLOCK_TOOL_NAME, blockToolShape, questionAnswers, questionsBlock, type ZodLike } from "./blocks.js";
-import { contextWrapper, detailOf, firstLine, fromWrapper, MAX_ITEMS, rowMaker } from "./items.js";
+import { contextImagesLine, contextWrapper, detailOf, firstLine, fromWrapper, labelled, MAX_ITEMS, rowMaker } from "./items.js";
 import { needsSignIn, toolLabel } from "../words.js";
 import type { AgentSdk, CanUseToolLike, PermissionResultLike, QueryLike, Said, SdkMessage, SdkUserMessage, SlashCommandLike, ToolResultLike } from "./sdk.js";
 import { nextCron } from "./cron.js";
@@ -74,6 +78,42 @@ export interface ChatNotice {
   detail?: string;
 }
 
+/** What the app's augment adds to a message: words, or words with a label, images and files. */
+export type Augment = string | undefined | { text?: string; label?: string; images?: NewChatImage[]; files?: NewChatFile[] };
+
+/** The host's voice (its `voice` option): what turns a recording into words, and words into speech. */
+export interface HostVoice {
+  /** A recording (the screens send 16 kHz mono WAV) → its words; "" when nothing was said. */
+  transcribe?(audio: { data: Buffer; type: string }, o: { chat?: ChatState }): Promise<string>;
+  /** A reply's words, already plain (speakable) → audio for the screens to play. */
+  speak?(text: string, o: { chat?: ChatState }): Promise<{ data: Uint8Array; type: string }>;
+  /** A mic is opening: get ready (load the model), so the first clip doesn't wait on it. */
+  warm?(): Promise<void>;
+  /** The host is ending: let go of what it holds (a server, a model). */
+  dispose?(): void;
+}
+
+/** A recording over this is refused: a minute and more of 16 kHz WAV is ~2 MB. */
+export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+
+/** Audio as a transport carried it: bytes (IPC), a Node Buffer written as JSON, an array or keyed object of numbers, or base64. */
+function audioBytes(x: unknown): Buffer {
+  if (typeof x === "string") return Buffer.from(x.replace(/^data:[^,]*,/, ""), "base64");
+  if (x && typeof x === "object" && !(x instanceof Uint8Array) && !(x instanceof ArrayBuffer) && !Array.isArray(x) && (x as { type?: unknown }).type !== "Buffer") {
+    // A Uint8Array written as JSON: {"0": 82, "1": 73, …}.
+    const o = x as Record<string, number>;
+    return Buffer.from(Object.keys(o).sort((a, b) => Number(a) - Number(b)).map((k) => o[k]));
+  }
+  return Buffer.from(asBytes(x));
+}
+
+const isThenable = <T>(x: T | Promise<T>): x is Promise<T> => typeof (x as { then?: unknown } | undefined)?.then === "function";
+
+/** An image ready to go: kept for the screens, and its bytes for Claude. */
+type Attached = { image: ChatImage; data: string; type: string };
+/** What the app's augment added, ready to go. */
+type Extra = { text?: string; label?: string; images: Attached[]; files: ChatFile[]; note?: string };
+
 export interface ChatHostOptions {
   /** The Agent SDK, loaded by the app: `() => import("@anthropic-ai/claude-agent-sdk")`. Typed loosely so any version's module fits; the host uses the parts in sdk.ts. */
   sdk: () => Promise<unknown>;
@@ -111,9 +151,21 @@ export interface ChatHostOptions {
   /**
    * The app's own context for a message, from its words: it goes to Claude ahead of them, out of sight, in the
    * context tag. Benhäus says which apps the message tags with @ (the screens' `ui.mentions`) and to load them.
-   * Undefined or "": nothing added.
+   * Undefined or "": nothing added. It can be async, and return more than words: `{ text, label, images, files }`
+   * (a screenshot of the page, a record's file). Images go to Claude as pictures after the person's, files as
+   * paths; neither shows as the person's, and `label` names it under the message ("From the app" without one).
+   * `o.context` is what the page sent with the message (its chips). One that takes longer than `augmentMs` (5 s)
+   * or throws is left out, with a note.
    */
-  augment?: (text: string, chat: ChatState) => string | undefined;
+  augment?: (text: string, chat: ChatState, o: { context: SentContext[] }) => Augment | Promise<Augment>;
+  /** How long a message waits for `augment`: 5 seconds. */
+  augmentMs?: number;
+  /**
+   * Voice: speech to text for the screens' mic (dictation, and voice mode), and replies read aloud.
+   * `whisperCpp()` (@btkulka/claude-kit/voice) is a local transcribe; leave out `speak` and the screens use the
+   * browser's voices. `dispose` runs when the host ends (a whisper server stops).
+   */
+  voice?: HostVoice;
   /** Past chats: only the app's folder's conversations ("folder", the default) or every one on the machine ("all"). */
   pastChats?: "folder" | "all" | "none";
   /**
@@ -266,6 +318,8 @@ type Chat = {
   retry?: { said: Said; at: number };
   /** The page it was started from, for Claude, until the first message takes it along. */
   context?: string;
+  /** The model the last reply came from, for the divider when the next one's differs. */
+  replyModel?: string;
   /** Stop was pressed: the turn's error result is the stop, not a failure. */
   stopping: boolean;
   /** The reply being written, as it streams. */
@@ -297,6 +351,8 @@ type Chat = {
   jobPaths: Map<string, string[]>;
   /** Which job a tool call started (task_started's tool_use_id), so a subagent's own calls say where it works. */
   jobOf: Map<string, string>;
+  /** A message waiting on the app's augment: the ones sent after it wait behind it, so they reach Claude in order. */
+  queue?: Promise<unknown>;
 };
 
 export class ChatHost {
@@ -325,7 +381,7 @@ export class ChatHost {
     this.files = new FileStore(opts.filesDir ?? join(opts.dataDir, "chat-files"));
     this.context = contextWrapper(opts.contextTag ?? "app-context");
     this.from = fromWrapper(opts.fromTag ?? "sent-from");
-    this.rows = rowMaker((s) => this.images.keepBlock(s), this.context.strip, this.from.read);
+    this.rows = rowMaker((s) => this.images.keepBlock(s), this.context.strip, this.from.read, this.context.read);
     const saved = this.readSaved();
     this.picked = saved.picked ?? {};
     const d = this.defaults();
@@ -382,6 +438,12 @@ export class ChatHost {
   /** What the screens may offer. */
   private limits = (): ChatLimits => ({ modes: this.opts.modes?.length ? [...this.opts.modes] : undefined, past: this.opts.pastChats !== "none", terminal: this.opts.terminal !== false });
 
+  /** What the voice can do, for the screens; nothing without one. */
+  private voiceCan = (): ChatVoice | undefined => {
+    const v = this.opts.voice;
+    return v?.transcribe || v?.speak ? { listen: Boolean(v.transcribe), speak: Boolean(v.speak) } : undefined;
+  };
+
   private readJson(path: string): unknown {
     try {
       return JSON.parse(readFileSync(path, "utf8"));
@@ -416,7 +478,7 @@ export class ChatHost {
   state(): ChatsState {
     const now = this.shown().id;
     const streams = Object.fromEntries([...this.chats.values()].filter((c) => c.stream).map((c) => [c.id, c.stream]));
-    return { current: now, chats: [...this.chats.values()].map(this.stateOf), models: this.models, streams, limits: this.limits(), intro: this.opts.intro, verbosity: this.opts.verbosity };
+    return { current: now, chats: [...this.chats.values()].map(this.stateOf), models: this.models, streams, limits: this.limits(), intro: this.opts.intro, verbosity: this.opts.verbosity, voice: this.voiceCan() };
   }
 
   private save() {
@@ -447,7 +509,7 @@ export class ChatHost {
       this.announced.add(c.id);
       c.sent = c.state.items;
     }
-    this.emit({ type: "chats", payload: { current: now, ids: [...this.chats.keys()], chats: fresh.map(this.stateOf), models: this.models, limits: this.limits(), intro: this.opts.intro, verbosity: this.opts.verbosity } satisfies ChatsPatch });
+    this.emit({ type: "chats", payload: { current: now, ids: [...this.chats.keys()], chats: fresh.map(this.stateOf), models: this.models, limits: this.limits(), intro: this.opts.intro, verbosity: this.opts.verbosity, voice: this.voiceCan() } satisfies ChatsPatch });
   }
 
   /** Chats came or went, or another is shown. */
@@ -495,7 +557,7 @@ export class ChatHost {
   }
 
   /** Nothing's been said in it. */
-  private blank = (c: Chat) => !c.state.items.length && !c.early.length && !c.state.sessionId && c.state.status !== "working";
+  private blank = (c: Chat) => !c.state.items.length && !c.early.length && !c.queue && !c.state.sessionId && c.state.status !== "working";
 
   /** Blank chats nothing holds: the next new one or a switch away doesn't keep them. */
   private spares(): Chat[] {
@@ -595,6 +657,7 @@ export class ChatHost {
           // What was sent meanwhile isn't in the transcript yet.
           const sent = c.early.length ? c.state.items.filter((i) => i.kind === "you").slice(-c.early.length) : [];
           const items = [...this.rows.fromTranscript(history), ...sent];
+          c.replyModel ??= this.rows.lastModel(history);
           if (!c.title) {
             this.titleFrom(c, items.find((i) => i.kind === "you")?.text);
             this.save();
@@ -649,7 +712,9 @@ export class ChatHost {
         // Not signed in: the "reply" is Claude Code's "Not logged in · Please run /login", not Claude's. The result
         // that follows stops the chat, which then offers the app's Sign in (signedOut).
         if (m.error === "authentication_failed") return void (c.authFailed = true);
-        const items = this.rows.assistantItems(m.uuid, m.message?.content, "running");
+        const model = this.rows.modelOf(m.message);
+        const items = [...this.rows.switched(m.uuid, c.replyModel, model), ...this.rows.assistantItems(m.uuid, m.message?.content, "running")];
+        c.replyModel = model ?? c.replyModel;
         if (items.some((i) => i.kind === "claude")) this.setStream(c, "", true);
         // Web search's results come in the same message as its call.
         if (items.length) this.set(c, { items: this.rows.withResults([...c.state.items, ...items], m.message?.content, new Date().toISOString()).slice(-MAX_ITEMS) });
@@ -1112,10 +1177,104 @@ export class ChatHost {
 
   /* --------------------------------------------------------------- actions */
 
-  /** Sends a message to a chat (the one shown unless named), as if typed there, with any images and files attached; `from` says where it was sent from (a tag under it, a line Claude reads). */
-  async send(text: string, ref?: string, images?: NewChatImage[], files?: NewChatFile[], from?: string): Promise<ChatState> {
+  /**
+   * Sends a message to a chat (the one shown unless named), as if typed there, with any images and files attached;
+   * `from` says where it was sent from (a tag under it, a line Claude reads). `context` is the page's (a screen's
+   * chips): out of sight ahead of the words, its labels tags under them. Only the app's main side passes `from`;
+   * the transports pass a screen's `context`.
+   */
+  async send(text: string, ref?: string, images?: NewChatImage[], files?: NewChatFile[], from?: string, context?: SentContext[]): Promise<ChatState> {
     const c = this.find(ref);
-    return this.say(c, text, await this.attach(c, images), this.attachFiles(c, files), from);
+    return this.deliver(c, text, await this.attach(c, images), this.attachFiles(c, files), from, this.screenContext(context));
+  }
+
+  /** The page's context as a screen sent it: labelled, with words, at most 20 parts of 20,000 characters each. */
+  private screenContext(context?: SentContext[] | null): SentContext[] {
+    return (context ?? [])
+      .filter((x) => x && typeof x.text === "string" && x.text.trim())
+      .slice(0, 20)
+      .map((x) => ({ label: String(x.label ?? "").trim() || "On screen", text: x.text.trim().slice(0, 20_000) }));
+  }
+
+  /**
+   * A message on its way: the app's augment first, then said. Synchronous when the augment is (and nothing's
+   * waiting ahead of it), so newChat() comes back with the message in it; one sent while another waits on its
+   * augment waits behind it.
+   */
+  private deliver(c: Chat, text: string, images: Attached[], files: ChatFile[], from?: string, screen: SentContext[] = []): ChatState | Promise<ChatState> {
+    const go = (): ChatState | Promise<ChatState> => {
+      const extra = this.augmented(c, text, images, files, screen);
+      return isThenable(extra) ? extra.then((x) => this.say(c, text, images, files, from, screen, x)) : this.say(c, text, images, files, from, screen, extra);
+    };
+    const r = c.queue ? c.queue.then(go) : go();
+    if (isThenable(r)) {
+      const p: Promise<unknown> = r.catch(() => undefined).finally(() => {
+        if (c.queue === p) c.queue = undefined;
+      });
+      c.queue = p;
+    }
+    return r;
+  }
+
+  /** Words alone, sent while a block waits, answer it (say()): nothing goes to Claude, so nothing's added. */
+  private answersBlock = (c: Chat, text: string, images: Attached[], files: ChatFile[]) => c.blocks.size > 0 && Boolean(text.trim()) && !images.length && !files.length;
+
+  /** The app's augment for a message, ready to go: at once when it's words, else once its images are read (or it's given up on). */
+  private augmented(c: Chat, text: string, images: Attached[], files: ChatFile[], screen: SentContext[]): Extra | Promise<Extra> {
+    const t = text.trim();
+    const none: Extra = { images: [], files: [] };
+    if (!this.opts.augment || !t || this.answersBlock(c, text, images, files) || /^\/(login|logout)$/i.test(t)) return none;
+    const failed = (e: unknown): Extra => ({ ...none, note: `The app's context for this message was left out: ${e instanceof Error ? e.message : String(e)}` });
+    let out: Augment | Promise<Augment>;
+    try {
+      out = this.opts.augment(t, this.stateOf(c), { context: screen });
+    } catch (e) {
+      return failed(e);
+    }
+    const ready = async (a: Augment): Promise<Extra> => {
+      if (!a || typeof a === "string") return { ...none, text: a?.trim() || undefined };
+      return { text: a.text?.trim() || undefined, label: a.label?.trim() || undefined, images: await this.attach(c, a.images), files: this.attachFiles(c, a.files) };
+    };
+    if (!isThenable(out) && (!out || typeof out === "string" || (!out.images?.length && !out.files?.length))) {
+      try {
+        // Words (and files by path) need no waiting.
+        return !out || typeof out === "string" ? { ...none, text: out?.trim() || undefined } : { text: out.text?.trim() || undefined, label: out.label?.trim() || undefined, images: [], files: this.attachFiles(c, out.files) };
+      } catch (e) {
+        return failed(e);
+      }
+    }
+    const ms = this.opts.augmentMs ?? 5_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<Extra>((resolve) => (timer = setTimeout(() => resolve({ ...none, note: `The app's context for this message took over ${Math.round(ms / 1000)} s, so it went without it.` }), ms)));
+    return Promise.race([Promise.resolve(out).then(ready), late])
+      .catch(failed)
+      .finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Everything a message carries out of sight, as one block in the context tag: the page context the chat was
+   * started with (first message only), the app's augment, and the page's chips. The labels go under the message.
+   */
+  private contextFor(c: Chat, screen: SentContext[], extra: Extra): { text: string; labels: string[] } {
+    const labels: string[] = [];
+    const parts: string[] = [];
+    if (c.context) parts.push(c.context);
+    const own = extra.images.length || extra.files.length || extra.label;
+    if (own) {
+      const label = extra.label ?? "From the app";
+      labels.push(label);
+      const body = [extra.text ?? "", extra.files.length ? FileStore.trailer(extra.files).replace(/^Attached files/, "Files for this message") : ""].filter(Boolean).join("\n\n");
+      parts.push(labelled("from-app", label, body || `${extra.images.length === 1 ? "An image" : `${extra.images.length} images`} of the app's.`));
+    } else if (extra.text) parts.push(extra.text);
+    if (screen.length) {
+      parts.push("On screen as this was sent:");
+      for (const s of screen) {
+        labels.push(s.label);
+        parts.push(labelled("on-screen", s.label, s.text));
+      }
+    }
+    if (extra.images.length) parts.push(contextImagesLine(extra.images.length));
+    return { text: parts.join("\n\n"), labels };
   }
 
   /** Files to send: checked (or kept, when uploaded), named on the message for the screens and listed for Claude. */
@@ -1124,9 +1283,9 @@ export class ChatHost {
   }
 
   /** Images to send, kept for the screens and as the content blocks Claude reads. */
-  private async attach(c: Chat, images?: NewChatImage[] | null) {
+  private async attach(c: Chat, images?: NewChatImage[] | null): Promise<Attached[]> {
     images ??= [];
-    const out: { image: ChatImage; data: string; type: string }[] = [];
+    const out: Attached[] = [];
     for (const i of images) {
       const { bytes, type, name } = await this.images.incoming(i, c.state.folder);
       out.push({ image: this.images.keep(bytes, type, name), data: bytes.toString("base64"), type });
@@ -1139,16 +1298,17 @@ export class ChatHost {
    * chat was started with, if any is still waiting. Images go ahead of the
    * text, as the API suggests.
    */
-  private say(c: Chat, text: string, images: Awaited<ReturnType<ChatHost["attach"]>> = [], files: ChatFile[] = [], from?: string): ChatState {
+  private say(c: Chat, text: string, images: Attached[] = [], files: ChatFile[] = [], from?: string, screen: SentContext[] = [], extra: Extra = { images: [], files: [] }): ChatState {
     const t = text.trim();
     if (!t && !images.length && !files.length) throw new Error("Say something to send.");
+    if (!this.chats.has(c.id)) throw new Error("That chat was closed.");
     // /login and /logout are the app's sign-in (Claude Code's own need a terminal).
     const account = !images.length && !files.length ? /^\/(login|logout)$/i.exec(t)?.[1]?.toLowerCase() : undefined;
     if (account === "login" && this.opts.signIn) return this.account(c, t, from, "login", this.opts.signIn);
     if (account === "logout" && this.opts.signOut) return this.account(c, t, from, "logout", this.opts.signOut);
     // A block waiting: words alone answer it (the turn is waiting on it, so a message would only queue behind it); with images or files, it ends and the message goes.
     const waiting = [...c.blocks.values()].at(-1);
-    if (waiting && t && !images.length && !files.length) {
+    if (waiting && this.answersBlock(c, text, images, files)) {
       this.settleBlock(c, waiting.block.id, outcomeOf(answerFor(waiting.block, { text: t })));
       return this.stateOf(c);
     }
@@ -1156,12 +1316,14 @@ export class ChatHost {
     this.notify(c);
     // The files go to Claude as a list of paths after the words (it reads them with its tools); the screens show them as chips. Where it was sent from goes first, on a line of its own.
     from = from?.trim() || undefined;
-    // A chat's page context (its first message only) and the app's for these words (augment) travel as one block, so the transcript's read back strips both.
-    const context = [c.context, t && this.opts.augment?.(t, this.stateOf(c))?.trim()].filter(Boolean).join("\n\n");
-    const words = this.context.wrap(this.from.wrap([t, FileStore.trailer(files)].filter(Boolean).join("\n\n"), from), context);
-    const sent: Said = images.length
+    // A chat's page context (its first message only), the app's for these words (augment) and the page's (its chips) travel as one block, so the transcript's read back strips them all.
+    const context = this.contextFor(c, screen, extra);
+    const words = this.context.wrap(this.from.wrap([t, FileStore.trailer(files)].filter(Boolean).join("\n\n"), from), context.text);
+    // The person's images, then the app's (which the context's last line names as such), then the words.
+    const pictures = [...images, ...extra.images];
+    const sent: Said = pictures.length
       ? [
-          ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type as MediaType, data: i.data } })),
+          ...pictures.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type as MediaType, data: i.data } })),
           ...(words ? [{ type: "text", text: words }] : []),
         ]
       : words;
@@ -1172,7 +1334,8 @@ export class ChatHost {
     c.turnSince ??= Date.now();
     c.cutOff = undefined;
     this.save();
-    this.push(c, { kind: "you", id: this.nextId(), text: t, images: images.length ? images.map((i) => i.image) : undefined, files: files.length ? files : undefined, ...(from ? { from } : {}) });
+    this.push(c, { kind: "you", id: this.nextId(), text: t, images: images.length ? images.map((i) => i.image) : undefined, files: files.length ? files : undefined, ...(from ? { from } : {}), ...(context.labels.length ? { context: context.labels } : {}) });
+    if (extra.note) this.note(c, extra.note, true);
     this.set(c, { status: "working", error: undefined });
     if (c.session) c.session.inbox.push(sent);
     else {
@@ -1224,8 +1387,12 @@ export class ChatHost {
     const c = this.addChat(o);
     c.context = o.context?.trim() || undefined;
     this.listChanged();
-    // Its session starts with its first message.
-    if (o.text?.trim()) return this.say(c, o.text, [], [], o.from);
+    // Its session starts with its first message. An augment that has to be waited on adds it a moment later.
+    if (o.text?.trim()) {
+      const r = this.deliver(c, o.text, [], [], o.from);
+      if (!isThenable(r)) return r;
+      r.catch((e: unknown) => this.chats.has(c.id) && this.note(c, `That message didn't go: ${e instanceof Error ? e.message : String(e)}`, true));
+    }
     return this.stateOf(c);
   }
 
@@ -1481,9 +1648,42 @@ export class ChatHost {
     return this.images.read(ref, folder, thumb);
   }
 
-  /** The app is quitting: every chat's session ends. They pick back up at the next start. */
+  /** A recording's words, from the host's voice (a screen's mic: dictation, voice mode). "" when nothing was said. */
+  async transcribe(audio: { data: unknown; type?: string }, ref?: string): Promise<string> {
+    const voice = this.opts.voice;
+    if (!voice?.transcribe) throw new Error("There's no speech to text here.");
+    const data = audioBytes(audio?.data);
+    if (!data.length) throw new Error("That recording was empty.");
+    if (data.length > MAX_AUDIO_BYTES) throw new Error("That recording is too long to transcribe.");
+    const c = ref ? this.find(ref) : undefined;
+    const words = await voice.transcribe({ data, type: audio.type || "audio/wav" }, { chat: c && this.stateOf(c) });
+    return (words ?? "").trim();
+  }
+
+  /** A screen's mic is opening: the voice gets ready (whisperCpp's server loads its model) while the person talks. */
+  async warmVoice(): Promise<void> {
+    await this.opts.voice?.warm?.().catch(() => undefined);
+  }
+
+  /** A reply read aloud by the host's voice, as audio to play. The screens use the browser's voices when the host has none. */
+  async speak(text: string, ref?: string): Promise<AudioBytesOut> {
+    const voice = this.opts.voice;
+    if (!voice?.speak) throw new Error("There's no voice here to read it aloud.");
+    if (!text?.trim()) throw new Error("Nothing to read aloud.");
+    const c = ref ? this.find(ref) : undefined;
+    const out = await voice.speak(text.trim().slice(0, 20_000), { chat: c && this.stateOf(c) });
+    // A Buffer, so a JSON transport carries it as image bytes go ({type: "Buffer", data}).
+    return { bytes: Buffer.from(out.data), type: out.type || "audio/wav" };
+  }
+
+  /** The app is quitting: every chat's session ends, and the voice lets go (a whisper server stops). They pick back up at the next start. */
   end() {
     this.chats.forEach((c) => this.closeSession(c));
+    try {
+      this.opts.voice?.dispose?.();
+    } catch {
+      // Quitting anyway.
+    }
   }
 
   /** Stops the host's timers and every session: for a host that's being replaced. */

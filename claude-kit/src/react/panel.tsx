@@ -5,6 +5,7 @@ import { useClaude, useStore, useTransport, useUi, type ClaudeUi, type Where } f
 import { ChatStrip, ChatView, forgetClosed, NameField, renameChat, useRenaming } from "./chat.js";
 import { MenuButton } from "./menu.js";
 import { PastChats } from "./past.js";
+import { skinProps, useSkin } from "./skin.js";
 import { ChevronDown, ClaudeMark, HistoryIcon, MoreIcon, PlusIcon, XIcon, type MenuItem } from "./primitives.js";
 import type { ClaudeTransport } from "../types.js";
 import type { ClaudeStore } from "../client/index.js";
@@ -97,6 +98,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
   useEffect(() => void (ids !== undefined && forgetClosed(ids.split(" "))), [ids]);
 
   // Another chat coming into view (a past one picked up, a chip, Claude over MCP) leaves Past chats.
+  const skin = useSkin();
   const shownId = useRef(list?.current);
   useEffect(() => {
     if (shownId.current === list?.current) return;
@@ -108,7 +110,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
 
   if (!list || !chat)
     return (
-      <div className={["ck-root ck-panel", className].filter(Boolean).join(" ")} aria-busy="true">
+      <div {...skinProps(skin, "ck-root ck-panel", className)} aria-busy="true">
         <p className="ck-thinking ck-panel__wait">Connecting to Claude…</p>
       </div>
     );
@@ -117,7 +119,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
   const others = ui.phone ? chatsSignal({ ...list, chats: free.filter((c) => c.id !== chat.id) }) : undefined;
 
   return (
-    <div className={["ck-root ck-panel", className].filter(Boolean).join(" ")} role="region" aria-label={ui.title}>
+    <div {...skinProps(skin, "ck-root ck-panel", className)} role="region" aria-label={ui.title}>
       <header className="ck-head">
         {mark ?? <ClaudeMark size={22} />}
         {!ui.phone ? (
@@ -260,12 +262,12 @@ export function ClaudeChat({ id, where = "tab", className, mark, gone }: { id?: 
   const ui = useUi();
   const named = useRenaming();
   const chat = list?.chats.find((c) => c.id === (id ?? list.current));
-  const cls = ["ck-root ck-page", className].filter(Boolean).join(" ");
+  const root = skinProps(useSkin(), "ck-root ck-page", className);
 
-  if (!list) return <div className={cls} aria-busy="true" />;
+  if (!list) return <div {...root} aria-busy="true" />;
   if (!chat)
     return (
-      <div className={cls}>
+      <div {...root}>
         <div className="ck-empty ck-page__gone">
           {gone ?? (
             <>
@@ -279,7 +281,7 @@ export function ClaudeChat({ id, where = "tab", className, mark, gone }: { id?: 
   const word = chatWord(chat);
 
   return (
-    <section className={cls} aria-label={`${ui.title}: ${chat.title}`} onDragOver={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()} onDrop={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}>
+    <section {...root} aria-label={`${ui.title}: ${chat.title}`} onDragOver={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()} onDrop={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}>
       <header className="ck-head ck-page__head">
         {mark ?? <ClaudeMark size={22} />}
         <span className="ck-col ck-grow">

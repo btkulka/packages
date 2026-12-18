@@ -276,7 +276,10 @@
 .ck-mine { align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .ck-mine .ck-you { max-width: 100%; }
 /* Where a message was sent from (ChatItem from), under it. */
-.ck-mine .ck-from { margin-top: -3px; padding: 0 6px; color: var(--ck-ink-3); font: 400 11px/14px var(--ck-font); }
+.ck-mine .ck-from { margin-top: -3px; padding: 0 6px; color: var(--ck-ink-3); font: 400 11px/14px var(--ck-font); display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 8px; }
+/* What went with it out of sight (ChatItem context): the page's chips, voice, the app's. */
+.ck-ctxtag { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-ctxtag > svg { flex: none; opacity: 0.8; }
 
 .ck-prose { display: flex; flex-direction: column; gap: 8px; font: 400 14px/21px var(--ck-font); color: var(--ck-ink); overflow-wrap: anywhere; }
 .ck-prose p { margin: 0; white-space: pre-wrap; }
@@ -301,6 +304,41 @@
 .ck-copy { position: absolute; top: 6px; right: 6px; height: 24px; padding: 0 10px; background: var(--ck-glass-strong); opacity: 0; transition: opacity var(--ck-quick); }
 .ck-root .ck-copy { background: var(--ck-glass-strong); }
 .ck-codewrap:hover .ck-copy, .ck-copy:focus-visible { opacity: 1; }
+.ck-prose em { font-style: italic; }
+.ck-prose del { color: var(--ck-ink-3); }
+.ck-prose ul ul, .ck-prose ul ol, .ck-prose ol ul, .ck-prose ol ol { margin-top: 3px; }
+.ck-prose .ck-tasks { list-style: none; padding-left: 2px; }
+.ck-task { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.ck-task > input { flex: none; margin: 0; transform: translateY(2px); accent-color: var(--ck-accent); pointer-events: none; }
+.ck-task > span { flex: 1; min-width: 0; }
+.ck-task > ul, .ck-task > ol { flex-basis: 100%; }
+.ck-quote { margin: 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--ck-stroke-strong); }
+.ck-quote > .ck-prose { color: var(--ck-ink-2); }
+.ck-rule { width: 100%; height: 0; margin: 4px 0; border: 0; border-top: 1px solid var(--ck-stroke-strong); }
+/* A reply: its corner button flips it between drawn and as written (chat.tsx's Reply); one shown plain is its source. */
+.ck-reply { position: relative; }
+.ck-root .ck-flip { position: absolute; top: -2px; right: -4px; height: 22px; min-width: 30px; padding: 0 6px; border-radius: 7px; font: 600 11px/1 var(--ck-mono); color: var(--ck-ink-3); background: var(--ck-glass-strong); box-shadow: inset 0 0 0 1px var(--ck-stroke); opacity: 0; transition: opacity var(--ck-quick), color var(--ck-quick); }
+.ck-reply:hover > .ck-flip, .ck-reply .ck-flip:focus-visible { opacity: 1; }
+.ck-root .ck-flip:hover { color: var(--ck-ink); }
+/* Its corner's buttons together: Read aloud, then the flip. One reading stays shown, in the accent. */
+.ck-replytools { position: absolute; top: -2px; right: -4px; display: flex; gap: 4px; }
+.ck-root .ck-replytools .ck-flip { position: static; }
+.ck-reply:hover > .ck-replytools .ck-flip, .ck-replytools .ck-flip:focus-visible { opacity: 1; }
+.ck-root .ck-readaloud { display: grid; place-items: center; min-width: 26px; padding: 0; }
+.ck-root .ck-readaloud.is-on { color: var(--ck-accent); }
+.ck-reply.is-reading::before { content: ""; position: absolute; left: -10px; top: 3px; bottom: 3px; width: 2px; border-radius: 2px; background: var(--ck-accent); animation: ck-fade var(--ck-quick) ease-out; }
+.ck-reply.is-plain .ck-copy { right: 40px; }
+.ck-plain { margin: 0; font: 400 12.5px/19px var(--ck-mono); color: var(--ck-ink-2); background: var(--ck-code-bg); border: 1px solid var(--ck-stroke); border-radius: 12px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+/* An html or svg block drawn live (markup.tsx): a sandboxed frame, its Code and Copy chips at its corner. */
+.ck-markupwrap { position: relative; }
+.ck-markup { display: block; width: 100%; border: 1px solid var(--ck-stroke); border-radius: 12px; background: var(--ck-surface-2); }
+.ck-markupchips { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity var(--ck-quick); }
+.ck-root .ck-markupchips .ck-chip { height: 24px; padding: 0 10px; background: var(--ck-glass-strong); }
+.ck-markupwrap:hover .ck-markupchips, .ck-markupchips:focus-within { opacity: 1; }
+/* Where the model changed (a "model" row): its name between two hairlines. */
+.ck-divider { display: flex; align-items: center; gap: 10px; font: 500 12px/16px var(--ck-font); color: var(--ck-ink-3); }
+.ck-divider::before, .ck-divider::after { content: ""; flex: 1; height: 1px; background: var(--ck-stroke-strong); }
+.ck-divider strong { font-weight: 650; color: var(--ck-ink-2); }
 .is-streaming .ck-prose > :last-child::after { content: ""; display: inline-block; width: 7px; height: 14px; margin-left: 3px; vertical-align: -2px; border-radius: 2px; background: var(--ck-claude); animation: ck-caret 1s steps(2) infinite; }
 
 .ck-tool { display: flex; flex-direction: column; gap: 6px; }
@@ -525,3 +563,66 @@
 .ck-name { min-width: 0; width: 100%; padding: 0 10px; border: 0; border-radius: 999px; background: var(--ck-field); color: var(--ck-ink); font: 500 12.5px/16px var(--ck-font); outline: 2px solid var(--ck-focus); outline-offset: -2px; }
 .ck-chat.is-naming { width: 180px; }
 .ck-name.ck-headline { height: 26px; padding: 0 8px; border-radius: 8px; font: 600 17px/22px var(--ck-font); }
+
+/* The desk: every chat in a page of its own, the list at the left, one to three chats side by side. */
+.ck-desk { height: 100%; min-height: 0; display: flex; }
+.ck-desk__side { flex: none; width: 280px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--ck-stroke); }
+.ck-desk__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 12px; display: flex; flex-direction: column; }
+.ck-desk__tip { padding: 8px 16px 12px; }
+.ck-desk__main { flex: 1 1 auto; min-width: 0; display: flex; min-height: 0; }
+.ck-desk__col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ck-desk__col + .ck-desk__col { border-left: 1px solid var(--ck-stroke); }
+.ck-desk__col > .ck-page { flex: 1 1 auto; }
+.ck-desk__past { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; max-width: 860px; margin-inline: auto; }
+
+/* ------------------------------------------------- the page's context, voice */
+
+/* The page's context over the box (screen.ts): a chip going with the next message is lit, one Claude has already is
+   dim with a check, one left out is struck through. */
+.ck-ctx { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-root .ck-ctxchip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 9px; border-radius: 999px; font: 500 11.5px/1 var(--ck-font); color: var(--ck-ink); background: var(--ck-selected); box-shadow: inset 0 0 0 1px var(--ck-selected-border); transition: background var(--ck-quick), color var(--ck-quick), opacity var(--ck-quick); }
+.ck-root .ck-ctxchip > svg { flex: none; }
+.ck-ctxlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-root .ck-ctxchip.is-sent { color: var(--ck-ink-3); background: transparent; box-shadow: inset 0 0 0 1px var(--ck-stroke-strong); }
+.ck-root .ck-ctxchip.is-left { color: var(--ck-ink-3); background: transparent; box-shadow: inset 0 0 0 1px var(--ck-stroke); opacity: 0.75; }
+.ck-root .ck-ctxchip.is-left .ck-ctxlabel { text-decoration: line-through; }
+.ck-root .ck-ctxchip:hover { color: var(--ck-ink); }
+
+/* The mic's level (voice.tsx's Level): five bars that rise with --ck-level, the middle ones most. */
+.ck-level { --ck-level: 0; flex: none; display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+.ck-level > i { width: 3px; height: calc(3px + 13px * var(--ck-level) * var(--ck-bar, 1)); border-radius: 2px; background: var(--ck-ink-3); transition: height 60ms linear; }
+.ck-level > i:nth-child(1), .ck-level > i:nth-child(5) { --ck-bar: 0.45; }
+.ck-level > i:nth-child(2), .ck-level > i:nth-child(4) { --ck-bar: 0.75; }
+.ck-level.is-hot > i { background: var(--ck-alert); }
+.ck-level.is-idle > i { opacity: 0.45; }
+
+/* The mic and voice mode's button, in the box at its bottom right on a desktop (the × to clear moves left of them). */
+.ck-voicebtns { position: absolute; right: 7px; bottom: 7px; display: flex; gap: 2px; }
+.ck-inputbox.has-voice .ck-input { padding-right: 74px; }
+.ck-inputbox.has-voice.has-draft .ck-input { padding-right: 104px; }
+.ck-root .ck-inputbox.has-voice .ck-inputclear { right: 69px; }
+/* The mic button while it listens (dictation), and voice mode's while it's on. */
+.ck-root .ck-iconbtn.ck-mic.is-live { color: var(--ck-alert); background: color-mix(in srgb, var(--ck-alert) 16%, transparent); animation: ck-listen 1.6s ease-in-out infinite; }
+.ck-root .ck-iconbtn.ck-talk.is-live { color: var(--ck-claude); background: color-mix(in srgb, var(--ck-claude) 16%, transparent); }
+@keyframes ck-listen { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ck-alert) 18%, transparent); } }
+
+/* Dictating: a line over the box with the time, the level, and Cancel. */
+.ck-recbar { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 4px 3px 12px; border-radius: 12px; background: var(--ck-surface-2); border: 1px solid var(--ck-stroke); font: 500 12px/16px var(--ck-font); color: var(--ck-ink-2); animation: ck-fade var(--ck-quick) ease-out; }
+.ck-recdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ck-alert); animation: ck-think 1.2s ease-in-out infinite; }
+.ck-elapsed { flex: none; font: 600 12px/16px var(--ck-mono); color: var(--ck-ink); font-variant-numeric: tabular-nums; }
+.ck-recword { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-root .ck-recbar .ck-chip, .ck-root .ck-voiceband .ck-chip { height: 24px; padding: 0 10px; }
+
+/* Voice mode: a band over the box saying what it's doing (listening, hearing, Claude working, reading the reply). */
+.ck-voiceband { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 6px 4px 12px; border-radius: 14px; background: color-mix(in srgb, var(--ck-claude) 10%, var(--ck-surface-2)); border: 1px solid color-mix(in srgb, var(--ck-claude) 35%, var(--ck-stroke)); animation: ck-fade var(--ck-quick) ease-out; }
+.ck-voiceword { min-width: 0; font: 500 12.5px/16px var(--ck-font); color: var(--ck-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Reading a reply: the bars move by themselves (the browser's voice gives no level to follow). */
+.ck-voiceband.is-speaking .ck-level > i { background: var(--ck-claude); opacity: 1; animation: ck-say 0.9s ease-in-out infinite alternate; }
+.ck-voiceband.is-speaking .ck-level > i:nth-child(2) { animation-delay: -0.3s; }
+.ck-voiceband.is-speaking .ck-level > i:nth-child(3) { animation-delay: -0.6s; }
+.ck-voiceband.is-speaking .ck-level > i:nth-child(4) { animation-delay: -0.15s; }
+.ck-voiceband.is-speaking .ck-level > i:nth-child(5) { animation-delay: -0.45s; }
+@keyframes ck-say { from { height: 4px; } to { height: calc(6px + 10px * var(--ck-bar, 1)); } }
+@media (prefers-reduced-motion: reduce) { .ck-voiceband.is-speaking .ck-level > i, .ck-root .ck-iconbtn.ck-mic.is-live { animation: none; } }
+.ck-voiceband.is-paused .ck-voiceword { color: var(--ck-ink-3); }
+.ck-root .ck-voiceband .ck-voiceend { color: var(--ck-ink); }

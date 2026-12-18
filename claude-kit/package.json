@@ -24,6 +24,11 @@
       "import": "./dist/esm/host/index.js",
       "require": "./dist/cjs/host/index.js"
     },
+    "./voice": {
+      "types": "./dist/esm/voice/index.d.ts",
+      "import": "./dist/esm/voice/index.js",
+      "require": "./dist/cjs/voice/index.js"
+    },
     "./electron/main": {
       "types": "./dist/esm/electron/main.d.ts",
       "import": "./dist/esm/electron/main.js",
@@ -57,6 +62,9 @@
       "host": [
         "dist/esm/host/index.d.ts"
       ],
+      "voice": [
+        "dist/esm/voice/index.d.ts"
+      ],
       "electron/main": [
         "dist/esm/electron/main.d.ts"
       ],
@@ -78,6 +86,7 @@
     "dist",
     "!dist/**/*.test.*",
     "!dist/**/*.test.*.map",
+    "scripts/voice-setup.mjs",
     "README.md"
   ],
   "sideEffects": [
@@ -91,6 +100,7 @@
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs && node scripts/assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.element.json --noEmit",
     "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "voice:setup": "node scripts/voice-setup.mjs",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {

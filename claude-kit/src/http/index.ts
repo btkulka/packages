@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
-import type { ChatHost } from "../host/host.js";
+import { MAX_AUDIO_BYTES, type ChatHost } from "../host/host.js";
 import type { ClaudeEvent, ThumbSize } from "../types.js";
 
 // @btkulka/claude-kit/http: a ChatHost over HTTP, for a server app (express,
@@ -11,6 +11,8 @@ import type { ClaudeEvent, ThumbSize } from "../types.js";
 //   GET  /events        the host's events as Server-Sent Events (chats, chat, stream)
 //   GET  /image?ref=…   an image to draw (&folder=…&thumb=md|lg)
 //   GET  /file?chat=…&block=…&ref=…   a file an app block's page asked for (the host says which it may)
+//   POST /transcribe?chat=…   a recording (audio/*, the bytes as the body) → {"ok": true, "value": "its words"}
+//   POST /speak         {"text": "…", "chat": "…"} → the host's voice reading it, as audio
 //   GET  /element.js    the <claude-widget> element (../element), React inside
 //   GET  /styles.css    its styles, for a page that uses /react itself
 //
@@ -36,7 +38,7 @@ export interface HttpHandlerOptions {
   assets?: string;
 }
 
-const METHODS = ["state", "start", "seen", "send", "stop", "newChat", "select", "close", "answer", "reply", "appPage", "terminal", "configure", "commands", "past", "load"] as const;
+const METHODS = ["state", "start", "seen", "send", "stop", "newChat", "select", "close", "answer", "reply", "appPage", "terminal", "configure", "commands", "past", "load", "warmVoice"] as const;
 type Method = (typeof METHODS)[number];
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -68,6 +70,10 @@ function json(res: ServerResponse, status: number, body: unknown) {
 }
 
 function readBody(req: IncomingMessage, max = 64 * 1024 * 1024): Promise<string> {
+  return readBytes(req, max).then((b) => b.toString("utf8"));
+}
+
+function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
@@ -78,7 +84,7 @@ function readBody(req: IncomingMessage, max = 64 * 1024 * 1024): Promise<string>
         req.destroy();
       } else chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }
@@ -91,6 +97,9 @@ function call(host: ChatHost, method: Method, args: unknown[]): unknown {
       return host.past({ query: a[0], limit: a[1] });
     case "newChat":
       return host.newChat(a[0]);
+    // A page's context, never where it was sent from: that's the app's server's to say.
+    case "send":
+      return host.send(a[0], a[1], a[2], a[3], undefined, a[4]);
     default:
       return (host[method] as (...x: never[]) => unknown)(...a);
   }
@@ -187,6 +196,32 @@ export function httpHandler(host: ChatHost, o: HttpHandlerOptions = {}): HttpHan
           res.end(f.bytes);
         })
         .catch((e: Error) => json(res, 404, { ok: false, error: e.message }));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/transcribe") {
+      // Audio only, as the body: a form from another page can't send that.
+      const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+      if (!type.startsWith("audio/")) return json(res, 415, { ok: false, error: "Send audio." });
+      void readBytes(req, MAX_AUDIO_BYTES)
+        .then((data) => host.transcribe({ data, type }, url.searchParams.get("chat") ?? undefined))
+        .then((value) => json(res, 200, { ok: true, value }))
+        .catch((e: Error) => json(res, 200, { ok: false, error: e.message }));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/speak") {
+      if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return json(res, 415, { ok: false, error: "Send JSON." });
+      void readBody(req, 1024 * 1024)
+        .then((raw) => {
+          const { text, chat } = JSON.parse(raw || "{}") as { text?: string; chat?: string };
+          return host.speak(text ?? "", chat ?? undefined);
+        })
+        .then((audio) => {
+          res.writeHead(200, { "Content-Type": audio.type, "Content-Length": String(audio.bytes.length), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          res.end(audio.bytes);
+        })
+        .catch((e: Error) => json(res, 200, { ok: false, error: e.message }));
       return;
     }
 

@@ -1,6 +1,7 @@
+import { createPortal } from "react-dom";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import type { ChatAsk, ChatBlock, ChatCommand, ChatFile, ChatItem, ChatJob, ChatsState, ChatState, ClaudeMode, NewChatFile } from "../types.js";
-import { chatWord, isScheduled, MODES, needsSignIn, runningJobs, toolLabel, whenWord } from "../words.js";
+import type { ChatAsk, ChatBlock, ChatCommand, ChatFile, ChatItem, ChatJob, ChatsState, ChatState, ClaudeMode, NewChatFile, ScreenContext } from "../types.js";
+import { chatWord, isScheduled, modelIdName, MODES, needsSignIn, runningJobs, toolLabel, whenWord } from "../words.js";
 import { BlockRow, BlocksContext } from "./blocks.js";
 import { CameraBox, CameraIcon, useHasCamera } from "./camera.js";
 import { useClaude, useStore, useTransport, useUi, type ClaudeUi, type Mention, type Where } from "./context.js";
@@ -8,12 +9,29 @@ import { carriesFiles, Lightbox, PicsContext, prepare, Thumb, type Pending, type
 import { matchMentions, mentionAt, tagOf, tagWords } from "./mentions.js";
 import { MenuButton } from "./menu.js";
 import { picksIn, picsIn } from "./picks.js";
-import { ChevronDown, FileIcon, HistoryIcon, SendIcon, SkillIcon, StopIcon, XIcon } from "./primitives.js";
-import { PathButton, Prose } from "./prose.js";
+import { ChevronDown, FileIcon, HistoryIcon, SendIcon, SkillIcon, StopIcon, XIcon, type MenuItem } from "./primitives.js";
+import { PathButton, PlainText, Prose } from "./prose.js";
+import { asSent, chipState, forgetChips, goingWith, markSent, toggleChip, useChipStates, useScreenContext } from "./screen.js";
+import { canSpeak, Level, MicIcon, micReachable, phaseWord, speaker, SpeakerIcon, TalkIcon, useDictation, useSpeaking, useVoiceMode, VOICE_CONTEXT } from "./voice.js";
 
 // One chat: its conversation (what's said, each tool call, asks, blocks to
 // answer), the reply being written, and the box to write in, with images and
-// files pasted, dropped or picked, and photos from a camera on the computer.
+// files pasted, dropped or picked, photos from a camera on the computer, the
+// page's context as chips, and the mic (dictation, and voice mode).
+
+/** A screen: a chip of the page's context. */
+const ScreenIcon = ({ size = 12 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M8 20h8M12 16v4" />
+  </svg>
+);
+
+const CheckIcon = ({ size = 11 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </svg>
+);
 
 /** A paperclip: the attach button. */
 const ClipIcon = ({ size = 16 }: { size?: number }) => (
@@ -156,7 +174,7 @@ const Thumbs = ({ pics }: { pics: NonNullable<Extract<ChatItem, { kind: "you" }>
 );
 
 /** The fields a row draws from. */
-const DRAWN = ["kind", "id", "text", "name", "detail", "state", "result", "error", "at", "from"] as const;
+const DRAWN = ["kind", "id", "text", "name", "detail", "state", "result", "error", "at", "from", "to"] as const;
 
 /** Two rows that draw the same: a chat's change brings new copies of the rows it carries, so they're compared by what they show. */
 function sameItem(a: ChatItem, b: ChatItem): boolean {
@@ -167,6 +185,7 @@ function sameItem(a: ChatItem, b: ChatItem): boolean {
   const xb = (a as { block?: ChatBlock }).block;
   const yb = (b as { block?: ChatBlock }).block;
   if (xb !== yb && (!xb || !yb || xb.id !== yb.id || xb.state !== yb.state || xb.reason !== yb.reason || xb.answer?.said !== yb.answer?.said || xb.answer?.text !== yb.answer?.text)) return false;
+  if ((a as { context?: string[] }).context?.join("\n") !== (b as { context?: string[] }).context?.join("\n")) return false;
   const xi = x.images ?? [];
   const yi = y.images ?? [];
   const xf = x.files ?? [];
@@ -176,15 +195,25 @@ function sameItem(a: ChatItem, b: ChatItem): boolean {
 
 /** A row of the conversation, drawn again only when what it shows changes. */
 const Row = memo(
-  function Row({ item }: { item: ChatItem }) {
+  function Row({ item, plain, onFlip }: { item: ChatItem; plain?: boolean; onFlip?: (id: string) => void }) {
     const ui = useUi();
-    if (item.kind === "you" && (item.images || item.files || item.from))
+    if (item.kind === "you" && (item.images || item.files || item.from || item.context))
       return (
         <div className="ck-mine">
           {item.images && <Thumbs pics={item.images} />}
           {item.files && <FileChips files={item.files} ui={ui} />}
           {item.text && <div className="ck-you">{item.text}</div>}
-          {item.from && <div className="ck-from">{item.from}</div>}
+          {(item.from || item.context) && (
+            <div className="ck-from">
+              {item.context?.map((label, i) => (
+                <span key={i} className="ck-ctxtag" title="Went with this message, out of sight">
+                  {label === VOICE_CONTEXT.label ? <MicIcon size={10} /> : <ScreenIcon size={10} />}
+                  {label}
+                </span>
+              ))}
+              {item.from && <span>{item.from}</span>}
+            </div>
+          )}
         </div>
       );
     if (item.kind === "you")
@@ -193,14 +222,78 @@ const Row = memo(
           <Tagged text={item.text} />
         </div>
       );
-    if (item.kind === "claude") return <Prose text={item.text} />;
+    if (item.kind === "claude") return <Reply id={item.id} text={item.text} plain={!!plain} onFlip={onFlip} />;
+    if (item.kind === "model") return <ModelDivider from={item.from} to={item.to} />;
     if (item.kind === "tool" && item.block) return <BlockRow item={item as Extract<ChatItem, { kind: "tool" }> & { block: ChatBlock }} />;
     // A tool the app draws its own way (ui.toolRow), else the kit's row for it.
     if (item.kind === "tool") return ui.toolRow?.(item) ?? <KitToolRow item={item} />;
     return <p className={`ck-note${item.error ? " is-error" : ""}`}>{item.text}</p>;
   },
-  (prev, next) => sameItem(prev.item, next.item),
+  (prev, next) => prev.plain === next.plain && prev.onFlip === next.onFlip && sameItem(prev.item, next.item),
 );
+
+/** A reply, its markdown drawn or (plain) as Claude wrote it; the button at its corner flips this one. */
+function Reply({ id, text, plain, onFlip }: { id: string; text: string; plain: boolean; onFlip?: (id: string) => void }) {
+  const ui = useUi();
+  const { Tooltip } = ui.c;
+  const label = plain ? "Show formatted" : "Show plain text";
+  const now = useSpeaking();
+  // Being read aloud: a line at its edge, so its corner button needn't stay over its words.
+  const reading = now.speaking && now.id === id;
+  return (
+    <div className={`ck-reply${plain ? " is-plain" : ""}${reading ? " is-reading" : ""}`}>
+      {plain ? <PlainText text={text} /> : <Prose text={text} />}
+      {onFlip && (
+        <span className="ck-replytools">
+          <ReadAloud id={id} text={text} />
+          <Tooltip label={label}>
+            <button type="button" className="ck-flip" aria-label={label} onClick={() => onFlip(id)}>
+              {plain ? "Aa" : "</>"}
+            </button>
+          </Tooltip>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A reply read aloud (the host's voice, or the browser's); pressed again, it stops. */
+function ReadAloud({ id, text }: { id: string; text: string }) {
+  const t = useTransport();
+  const ui = useUi();
+  const hostSpeaks = useClaude((s) => Boolean(s.chats?.voice?.speak));
+  const now = useSpeaking();
+  if (!canSpeak(t, hostSpeaks)) return null;
+  const on = now.speaking && now.id === id;
+  const label = on ? "Stop reading" : "Read aloud";
+  return (
+    <ui.c.Tooltip label={label}>
+      <button
+        type="button"
+        className={`ck-flip ck-readaloud${on ? " is-on" : ""}`}
+        aria-label={label}
+        aria-pressed={on}
+        onClick={() => (on ? speaker.stop() : void speaker.say(text, { transport: t, host: hostSpeaks, id, voice: ui.voice, onError: (e) => ui.toast(ui.errorText(e)) }))}
+      >
+        <SpeakerIcon size={12} off={on} />
+      </button>
+    </ui.c.Tooltip>
+  );
+}
+
+/** Where the model changed: the replies below it came from `to`. */
+function ModelDivider({ from, to }: { from: string; to: string }) {
+  const models = useClaude((s) => s.chats?.models) ?? [];
+  const before = modelIdName(from, models);
+  const now = modelIdName(to, models);
+  return (
+    <div className="ck-divider" role="separator" title={`Switched from ${before} (${from}) to ${now} (${to})`}>
+      <span>
+        {before} → <strong>{now}</strong>
+      </span>
+    </div>
+  );
+}
 
 function AskCard({ ask }: { ask: ChatAsk }) {
   const t = useTransport();
@@ -284,10 +377,30 @@ export function NameField({ chat, className }: { chat: ChatState; className?: st
 }
 
 /** A chip per chat: a click shows it, its × or a middle click closes it. A dot says it's working, or waiting for an answer. */
+/** A chip's right-click menu: rename it, close it, or close the others. */
+function chipMenu(c: ChatState, list: ChatsState): MenuItem[] {
+  return [
+    { id: "rename", label: "Rename chat" },
+    { separator: true },
+    { id: "close", label: "Close chat", icon: "close" },
+    { id: "close-others", label: "Close other chats", icon: "close", disabled: list.chats.length < 2 },
+  ];
+}
+
 export function ChatStrip({ list }: { list: ChatsState }) {
   const t = useTransport();
+  const ui = useUi();
   const strip = useRef<HTMLDivElement>(null);
   const named = useRenaming();
+  // Right-click on a chip: its menu, where the pointer is.
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const onChip = (c: ChatState, item: MenuItem) => {
+    setMenu(null);
+    if (item.id === "rename") return renameChat(c.id);
+    if (item.id === "close") return void t.close(c.id).catch((e) => ui.toast(ui.errorText(e)));
+    if (item.id === "close-others") for (const o of list.chats) if (o.id !== c.id) void t.close(o.id).catch((e) => ui.toast(ui.errorText(e)));
+  };
+  const menuChat = menu && list.chats.find((c) => c.id === menu.id);
   // A block, not an expression: newer Chromes answer scrollIntoView with a promise, and React would call it as the effect's cleanup.
   useEffect(() => {
     strip.current?.querySelector(".is-on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -304,13 +417,21 @@ export function ChatStrip({ list }: { list: ChatsState }) {
             </div>
           );
         return (
-          <div key={c.id} className={`ck-chat${on ? " is-on" : ""}`}>
+          <div
+            key={c.id}
+            className={`ck-chat${on ? " is-on" : ""}`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ id: c.id, x: e.clientX, y: e.clientY });
+            }}
+          >
             <button
               type="button"
               role="tab"
               aria-selected={on}
+              aria-haspopup="menu"
               className="ck-chatbtn"
-              title={`${c.title} · ${chatWord(c).label} · Double-click to rename`}
+              title={`${c.title} · ${chatWord(c).label} · Double-click or right-click to rename`}
               onClick={() => !on && void t.select(c.id)}
               onDoubleClick={() => renameChat(c.id)}
               onAuxClick={(e) => e.button === 1 && void t.close(c.id)}
@@ -324,6 +445,12 @@ export function ChatStrip({ list }: { list: ChatsState }) {
           </div>
         );
       })}
+      {menu &&
+        menuChat &&
+        createPortal(
+          <ui.c.Menu float x={menu.x} y={menu.y} width={220} items={chipMenu(menuChat, list)} onSelect={(item: MenuItem) => onChip(menuChat, item)} onClose={() => setMenu(null)} />,
+          ui.portal(),
+        )}
     </div>
   );
 }
@@ -358,6 +485,46 @@ export function forgetClosed(open: string[]) {
       waiting.delete(id);
     }
   for (const id of waitingFiles.keys()) if (!keep.has(id)) waitingFiles.delete(id);
+  forgetChips(open);
+}
+
+/** The page's context over the box: each part a chip that goes with the next message (pressed, it's left out), or a dim one Claude has already. */
+function ContextChips({ chat, list }: { chat: string; list: ScreenContext[] }) {
+  const { Tooltip } = useUi().c;
+  useChipStates();
+  return (
+    <div className="ck-ctx" aria-label="What's on screen, to go with your message">
+      {list.map((x) => {
+        const state = chipState(chat, x);
+        const [label, sub] =
+          state === "going"
+            ? [`${x.label} goes with your message`, "So Claude knows what's on screen. Press to leave it out."]
+            : state === "sent"
+              ? [`Claude has ${x.label} already`, "It went with an earlier message, as it is now. Press to send it again."]
+              : [`${x.label} is left out`, "Press to send it with your message."];
+        return (
+          <Tooltip key={x.id} label={label} sub={sub}>
+            <button type="button" className={`ck-ctxchip is-${state}`} aria-pressed={state === "going"} aria-label={label} onPointerDown={(e) => e.preventDefault()} onClick={() => toggleChip(chat, x)}>
+              <ScreenIcon />
+              <span className="ck-ctxlabel">{x.label}</span>
+              {state === "sent" && <CheckIcon />}
+            </button>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+/** How long a recording's been going: "0:07". */
+function Elapsed({ since }: { since: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 500);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  return <span className="ck-elapsed">{`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>;
 }
 
 /** A file's bytes as base64, to upload. */
@@ -626,6 +793,18 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const modes = MODES.filter((m) => !limits?.modes || limits.modes.includes(m.value));
   // A conversational chat (the host's verbosity) shows what's said and errors, not every tool row.
   const verbosity = useClaude((s) => s.chats?.verbosity);
+  // Replies shown the other way from the rest (ui.plainText): plain when replies are drawn, drawn when they're plain. Cleared with the chat.
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => setFlipped(new Set()), [chat.id]);
+  const flip = useMemo(
+    () => (id: string) =>
+      setFlipped((f) => {
+        const n = new Set(f);
+        if (!n.delete(id)) n.add(id);
+        return n;
+      }),
+    [],
+  );
   const { Button, SegmentedControl, Tooltip } = ui.c;
   const [text, setText] = useState(drafts.get(chat.id) ?? "");
   const [pics, setPics] = useState<Pending[]>(waiting.get(chat.id) ?? []);
@@ -634,6 +813,27 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   // A camera plugged in (not on a phone, whose file picker has its own): the composer offers Take a photo.
   const hasCamera = useHasCamera(ui.phone);
   const [camera, setCamera] = useState(false);
+  // The page's context (useClaudeContext): chips over the box, each going with the next message until Claude has it.
+  const screen = useScreenContext();
+  // The mic, when the host can transcribe (its voice) and this page can reach one: dictation, and voice mode.
+  const voiceCan = useClaude((s) => s.chats?.voice);
+  const canListen = Boolean(voiceCan?.listen && t.transcribe && ui.mic !== false && micReachable());
+  const dictation = useDictation({ transport: t, chat: chat.id, onText: (words) => insertWords(words), onError: (m) => ui.toast(m) });
+  const voice = useVoiceMode({
+    transport: t,
+    chat,
+    send: (words) => {
+      pinned.current = true;
+      return deliver({ text: words, pics: [], files: [] }, [VOICE_CONTEXT]);
+    },
+    hostSpeaks: Boolean(voiceCan?.speak),
+    voice: ui.voice,
+    onError: (m) => ui.toast(m),
+  });
+  const talking = voice.phase !== "off";
+  const recording = dictation.state === "recording";
+  // The mic button held (a hold talks until let go) or clicked (talks until clicked again).
+  const press = useRef<{ at: number; started: boolean } | undefined>(undefined);
   // The lightbox: on the chat's images, or on a carousel's set, with its Pick (`onPick`; `toggle`, a block's several to pick).
   const [box, setBox] = useState<{ pics: Pic[]; at: number; onPick?: (i: number) => void; picked?: readonly number[]; toggle?: boolean }>();
   const [signing, setSigning] = useState(false);
@@ -670,7 +870,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+    // Its borders too (it's border-box), or a line's worth of text leaves a pixel to scroll and a scrollbar shows.
+    el.style.height = `${Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, 168)}px`;
   }, [text]);
 
   useEffect(() => {
@@ -833,18 +1034,49 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     });
   const unattachFile = (key: string) => setFiles((all) => all.filter((x) => x.key !== key));
 
+  /** A message to Claude, with the page's chips that go (and `extra` context: voice mode's); each chip sent then waits until it changes. */
+  const deliver = async (m: { text: string; pics: Pending[]; files: PendingFile[] }, extra: ScreenContext[] = []) => {
+    const going = goingWith(chat.id, screen);
+    const context = [...going, ...extra];
+    const images = m.pics.map(({ data, type, name }) => ({ data, type, name }));
+    const sent: NewChatFile[] = await Promise.all(m.files.map(async (f) => (f.path ? { path: f.path, name: f.name } : { data: await toBase64(f.file as File), name: f.name, type: f.file?.type })));
+    await t.send(m.text, chat.id, images.length ? images : undefined, sent.length ? sent : undefined, context.length ? asSent(context) : undefined);
+    markSent(chat.id, going);
+    m.pics.forEach((p) => URL.revokeObjectURL(p.url));
+  };
+
+  /** Dictated words into the box where the caret is, spaced from what's around them; the session warms as if they were typed. */
+  const insertWords = (words: string) => {
+    const el = input.current;
+    const at = Math.min(el?.selectionStart ?? text.length, text.length);
+    const before = text.slice(0, at);
+    const after = text.slice(at);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    const trail = after && !/^\s/.test(after) ? " " : "";
+    const caretAt = (before + lead + words).length;
+    setText(before + lead + words + trail + after);
+    setCaret(caretAt);
+    requestAnimationFrame(() => {
+      el?.focus({ preventScroll: true });
+      el?.setSelectionRange(caretAt, caretAt);
+    });
+    if (!warmed.current && chat.status === "off") {
+      warmed.current = true;
+      void t.start(chat.id).catch(() => undefined);
+    }
+  };
+
   const send = async () => {
+    // Enter (or Send) while dictating finishes it: the words land in the box to look over first.
+    if (recording) return void dictation.stop();
     if (!ready) return;
     pinned.current = true;
     const sending = { text, pics, files };
     setText("");
     setPics([]);
     setFiles([]);
-    const images = sending.pics.map(({ data, type, name }) => ({ data, type, name }));
     try {
-      const sent: NewChatFile[] = await Promise.all(sending.files.map(async (f) => (f.path ? { path: f.path, name: f.name } : { data: await toBase64(f.file as File), name: f.name, type: f.file?.type })));
-      await t.send(sending.text, chat.id, images.length ? images : undefined, sent.length ? sent : undefined);
-      sending.pics.forEach((p) => URL.revokeObjectURL(p.url));
+      await deliver(sending);
     } catch (e) {
       // Nothing went: what was written and attached comes back.
       toastError(e);
@@ -868,6 +1100,50 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const signedOut = needsSignIn(chat.error);
   const slashOpen = slashing && (matches.length > 0 || loadingCommands || commands !== undefined);
 
+  // The mic: dictation into the box, and voice mode. In the box on a desktop (the row has no room), in the row on a phone.
+  const voiceButtons = canListen && (
+    <>
+    {canListen && !talking && (
+      <Tooltip label={recording ? "Done: write it in the box" : "Dictate"} sub={recording ? "Esc throws it away" : "Click, talk, click again. Or hold it while you talk."}>
+        <button
+          type="button"
+          className={`ck-iconbtn ck-mic${recording ? " is-live" : ""}`}
+          aria-label={recording ? "Stop dictating" : "Dictate"}
+          aria-pressed={recording}
+          disabled={dictation.state === "transcribing" || dictation.state === "opening"}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            press.current = { at: Date.now(), started: dictation.state === "idle" };
+            if (press.current.started) void dictation.start();
+          }}
+          onPointerUp={() => {
+            const p = press.current;
+            press.current = undefined;
+            if (!p) return;
+            // Held: done when let go. Clicked: it keeps listening until the next click.
+            if (p.started ? Date.now() - p.at > 450 : recording) void dictation.stop();
+          }}
+          onClick={(e) => {
+            // The keyboard (Enter, Space): a click with no pointer.
+            if (e.detail !== 0) return;
+            if (dictation.state === "idle") void dictation.start();
+            else if (recording) void dictation.stop();
+          }}
+        >
+          <MicIcon />
+        </button>
+      </Tooltip>
+    )}
+    {canListen && (
+      <Tooltip label={talking ? "End voice mode" : "Talk with Claude"} sub={talking ? undefined : "Hands-free: say something, hear the reply, carry on"}>
+        <button type="button" className={`ck-iconbtn ck-talk${talking ? " is-live" : ""}`} aria-label={talking ? "End voice mode" : "Talk with Claude"} aria-pressed={talking} disabled={recording} onClick={() => (talking ? voice.end() : void voice.start())}>
+          <TalkIcon />
+        </button>
+      </Tooltip>
+    )}
+    </>
+  );
   const attachButtons = (
     <>
       <Tooltip label="Attach images or files" sub="Or paste or drop them here">
@@ -882,6 +1158,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
           </button>
         </Tooltip>
       )}
+      {ui.phone && voiceButtons}
       <input
         ref={picker}
         type="file"
@@ -992,8 +1269,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
                   )}
                 </div>
               )}
-              {(verbosity === "conversational" ? items.filter((it) => it.kind === "you" || it.kind === "claude" || (it.kind === "tool" && it.block) || (it.kind === "note" && it.error)) : items).map((it) => (
-                <Row key={it.id} item={it} />
+              {(verbosity === "conversational" ? items.filter((it) => it.kind === "you" || it.kind === "claude" || it.kind === "model" || (it.kind === "tool" && it.block) || (it.kind === "note" && it.error)) : items).map((it) => (
+                <Row key={it.id} item={it} plain={it.kind === "claude" ? !!ui.plainText !== flipped.has(it.id) : undefined} onFlip={it.kind === "claude" ? flip : undefined} />
               ))}
               <Live chat={chat} log={log} pinned={pinned} />
               {asks.map((a) => (
@@ -1028,6 +1305,49 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
 
       <footer className={ui.phone ? "ck-foot is-phone" : "ck-foot"}>
         {chat.jobs && chat.jobs.length > 0 && <JobsBar jobs={chat.jobs} chat={chat} />}
+        {talking && (
+          <div className={`ck-voiceband is-${voice.phase}`} role="status" aria-live="polite">
+            <Level level={voice.level} className={voice.phase === "hearing" ? "is-hot" : voice.phase === "listening" ? "" : "is-idle"} />
+            <span className="ck-voiceword">{phaseWord(voice.phase, chat)}</span>
+            <span className="ck-grow" />
+            {voice.phase === "speaking" && (
+              <button type="button" className="ck-chip" onClick={voice.skip}>
+                Skip
+              </button>
+            )}
+            {voice.phase === "paused" ? (
+              <button type="button" className="ck-chip" onClick={voice.resume}>
+                Resume
+              </button>
+            ) : (
+              <button type="button" className="ck-chip" onClick={voice.pause}>
+                Pause
+              </button>
+            )}
+            <button type="button" className="ck-chip ck-voiceend" onClick={voice.end}>
+              End
+            </button>
+          </div>
+        )}
+        {dictation.state !== "idle" && (
+          <div className="ck-recbar" role="status" aria-live="polite">
+            {recording ? (
+              <>
+                <span className="ck-recdot" aria-hidden="true" />
+                <Elapsed since={dictation.since} />
+                <Level level={dictation.level} className="is-hot" />
+                <span className="ck-recword">Listening. Click the mic or press Enter to finish</span>
+                <span className="ck-grow" />
+                <button type="button" className="ck-chip" onPointerDown={(e) => e.preventDefault()} onClick={dictation.cancel}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <span className="ck-recword">{dictation.state === "opening" ? "Opening the mic…" : "Writing it down…"}</span>
+            )}
+          </div>
+        )}
+        {screen.length > 0 && <ContextChips chat={chat.id} list={screen} />}
         {(pics.length > 0 || files.length > 0) && (
           <div className="ck-tray" aria-label="Images and files to send">
             {pics.map((p) => (
@@ -1052,7 +1372,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
         )}
         {slashOpen && <SlashMenu list={matches} at={slashAt} loading={loadingCommands} onPick={pickCommand} onAt={setSlashAt} />}
         {tagOpen && <MentionMenu list={offered} at={tagAt} onPick={pickMention} onAt={setTagAt} />}
-        <div className={`ck-inputbox${text || pics.length || files.length ? " has-draft" : ""}`}>
+        <div className={`ck-inputbox${text || pics.length || files.length ? " has-draft" : ""}${voiceButtons && !ui.phone ? " has-voice" : ""}`}>
         <textarea
           ref={input}
           className="ck-input"
@@ -1089,6 +1409,12 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
           // A phone's keyboard has no Shift+Enter, so there Enter is a new line and Send sends.
           enterKeyHint={ui.phone ? "enter" : "send"}
           onKeyDown={(e) => {
+            // Dictating: Escape throws it away (Enter, below, finishes it).
+            if (recording && e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              return dictation.cancel();
+            }
             if (tagOpen && tagging && !e.nativeEvent.isComposing) {
               const n = offered.length;
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1153,6 +1479,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
             <XIcon size={12} />
           </button>
         )}
+        {!ui.phone && voiceButtons && <span className="ck-voicebtns">{voiceButtons}</span>}
         {ui.phone && sendRow}
         </div>
         {!ui.phone && sendRow}

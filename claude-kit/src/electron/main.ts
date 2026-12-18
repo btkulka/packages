@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import type { ChatHost } from "../host/host.js";
 import type { ImageTools } from "../host/images.js";
-import type { AskDecision, ChatSettings, NewChatFile, NewChatImage, NewChatOptions, RawAnswer, ThumbSize } from "../types.js";
+import type { AskDecision, ChatSettings, NewChatFile, NewChatImage, NewChatOptions, RawAnswer, SentContext, ThumbSize } from "../types.js";
 
 // @btkulka/claude-kit/electron/main: a ChatHost over Electron IPC. The
 // preload half (./preload) turns these channels back into a ClaudeTransport
@@ -86,6 +86,9 @@ export const channels = (prefix = "claude") => ({
   commands: `${prefix}:commands`,
   past: `${prefix}:past`,
   load: `${prefix}:load`,
+  transcribe: `${prefix}:transcribe`,
+  warmVoice: `${prefix}:warmVoice`,
+  speak: `${prefix}:speak`,
   onList: `${prefix}:chats`,
   onChange: `${prefix}:chat`,
   onStream: `${prefix}:stream`,
@@ -103,7 +106,11 @@ export function attachIpc(host: ChatHost, o: AttachIpcOptions): () => void {
     [ch.state]: () => host.state(),
     [ch.start]: (chat?: string) => host.start(chat),
     [ch.seen]: (chats: string | string[]) => host.seen(chats),
-    [ch.send]: (text: string, chat?: string, images?: NewChatImage[], files?: NewChatFile[]) => host.send(text, chat, images, files),
+    // A page's context, never where it was sent from: that's the app's main side's to say.
+    [ch.send]: (text: string, chat?: string, images?: NewChatImage[], files?: NewChatFile[], context?: SentContext[]) => host.send(text, chat, images, files, undefined, context),
+    [ch.transcribe]: (audio: { data: unknown; type?: string }, chat?: string) => host.transcribe(audio, chat),
+    [ch.warmVoice]: () => host.warmVoice(),
+    [ch.speak]: (text: string, chat?: string) => host.speak(text, chat),
     [ch.image]: (ref: string, folder?: string, thumb?: ThumbSize) => host.image(ref, folder, thumb),
     [ch.stop]: (chat?: string) => host.stop(chat),
     [ch.newChat]: (opts?: NewChatOptions) => host.newChat(opts),
