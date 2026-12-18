@@ -1,0 +1,96 @@
+{
+  "name": "@btkulka/civitai-client",
+  "version": "0.1.0",
+  "description": "The Civitai REST API for Ben's apps: model search (raw pages, or hits in orson's shape), a model, a version by id or by a file's SHA256, example images with their generation settings, articles, and a token check. Built on http-kit (timeouts, Retry-After on 429, backoff on 5xx; a typed CivitaiError with a code). The LoRA strength harvest (the creator's stated strength, else the median weight the example images used; nothing invented) and the other metadata parsers from starfall's harvester (sampling settings, recommended negatives, newer versions and Anima ports). Browser-safe index; Node-only entries for a download checked by SHA256 with the token sent to Civitai's hosts only and dropped on the redirect to storage (./node), and the Benhäus credential loader (./key, credential civitai/orson, env CIVITAI_API_KEY).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "civitai-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "Civitai (model search and downloads)",
+      "docs": "https://civitai.com/user/account",
+      "fields": [
+        {
+          "name": "apiKey",
+          "label": "API key",
+          "secret": true,
+          "env": "CIVITAI_API_KEY",
+          "placeholder": "32 letters and digits"
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://civitai.com/api/v1/models?favorites=true&limit=1",
+        "headers": {
+          "Authorization": "Bearer {apiKey}",
+          "Accept": "application/json"
+        },
+        "expect": [
+          200
+        ],
+        "hints": [
+          {
+            "status": 401,
+            "message": "Civitai didn't accept the key. Make one at civitai.com › account settings › API Keys and paste only the key (no 'Bearer ', no spaces)."
+          },
+          {
+            "status": 403,
+            "message": "Civitai refused the key for this call; make a new one at civitai.com › account settings › API Keys."
+          },
+          {
+            "status": 429,
+            "message": "Too many requests to Civitai just now. Wait a minute and press Test again."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./node": {
+      "types": "./dist/esm/node.d.ts",
+      "import": "./dist/esm/node.js",
+      "require": "./dist/cjs/node.js"
+    },
+    "./key": {
+      "types": "./dist/esm/key.d.ts",
+      "import": "./dist/esm/key.js",
+      "require": "./dist/cjs/key.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/benhaus-client": "^0.1.0",
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}
