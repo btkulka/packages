@@ -90,7 +90,7 @@ The app's own classes (Tailwind, CSS modules) can read the same tokens (`var(--u
 | `Stepper` | a number without the number keyboard: − and + (hold to repeat, faster), arrow keys, typing "1 1/2" or "½" |
 | `TextField`, `SearchField`, `TextArea`, `Select`, `Field` | icon, clear button, `onCommit` (blur or Enter, only when changed); Escape empties a search; a text area that grows; a native select dressed to match (phones keep their wheel) |
 | `TokenField` | a field for lists ("2 avocados, spin") that finishes the word after the last comma from your suggestions; a tap keeps the keyboard up |
-| `DateStrip` | a day in one tap: the next two weeks as chips, a calendar chip for later, past or far days shown as their own chip |
+| `DateStrip` | a day in one tap: the next two weeks as chips, a calendar chip for later, past or far days shown as their own chip; `past` turns it around for a day something happened (the last two weeks up to today, the calendar chip first, no later day) |
 | `Sheet` | bottom sheet on phones, centred panel on wide screens; follows a drag down from its handle or title (past 120px or a flick closes it); sinks out however it closes; focus stays inside; Escape closes the top one only; keyboard-aware (fits the space above the phone's keyboard and keeps the focused field in view); Enter on a field marked `enterKeyHint="next"` moves on; an optional `hero` picture; `initialFocus` only on desktop by default, so phones keep their keyboard down |
 | `Menu`, `useContextMenu`, `useLongPress`, `MenuButton` | one menu for long press (a finger, 450ms), right-click and the menu key or Shift+F10: an action sheet on touch, a popover with a mouse; arrow keys, first-letter jumps, ticks, headings, separators, danger tones |
 | `SwipeRow` | swipe right for one action, left for another; buzzes when it would commit, flies off or springs back; leaves vertical scrolling alone; takes a `menu` too; `endFar` gives a left swipe a second step past a snag (the row holds still a moment, then breaks through), with `confirm` holding it open on a button first |
@@ -107,6 +107,59 @@ The app's own classes (Tailwind, CSS modules) can read the same tokens (`var(--u
 | `motion`, `fold`, `unfold`, `haptic`, `reducedMotion`, `EASE` | Web Animations that respect reduced motion; a light vibration where the device has one |
 | `parseAmount`, `stepValue`, `splitTags`, `addTags`, `swipeOutcome`, `swipeFar`, `mergePresence`, `currentToken`, `completeToken`, `rankSuggestions`, ISO day helpers, `initials`, `hueFor` | the decisions as plain functions, tested on their own (`src/logic.test.ts`) |
 | `applyFilters`, `matchRule`, `describeRule`, `searchRows`, `sortRowsBy`, `toggleSort`, `groupRows`, `aggregate`, `resolveLayout`, `moveId`, `rangeKeys`, `stepIndex`, `sanitizeView`, `sameView`, `toTsv` and the rest of `src/browser-logic.ts` | the DataBrowser's decisions, the same way (`src/browser-logic.test.ts`) |
+| `Card`, `Tip`, `Confirm` | a surface with a head (title, a line under it, actions); a styled tooltip (450ms on hover, at once when another just closed, on keyboard focus, never for a tap's focus); asking before something that can't be undone, in a Sheet (a promise keeps the button busy) |
+| `ErrorBoundary` | a render crash gets a recovery card (Try again, Reload, and with `onClearData` "Clear saved data and reload") instead of a blank page; `fallback`, `onError`, `resetKeys`, `fullScreen` |
+| the app hooks (below) | `useAsync`/`useLoad`, the revision (`bumpRevision`, `useRevisionPoll`, `useStaleOnReturn`), `useAction`, `useNotify`, `usePersisted`/`useLocalPref`, `useMedia`, `useKeyboardShortcuts`, `useEscapeKey` |
+| `@btkulka/ui-kit/charts` (below) | `Sparkline`, `BarChart`, `LineChart`, `Heatmap`, `HeatStrip`, `Ring`, `Meter`, `StatTile`, `RankedBars` |
+| `ui-kit-icons` (below) | the bin that builds an app's `src/icons.gen.ts` from Lucide, Tabler and drawings of its own |
+
+## App hooks
+
+The hooks every app on app-server copied, from the root or `@btkulka/ui-kit/hooks`:
+
+- **The revision.** One number for the page; `bumpRevision()` makes every `useAsync` load again. `useRevisionPoll(() => api.rev())` (once, in the App) asks the server every 4s while the page is in view, and at once when it comes back or gets focus, and bumps when its number moves, so two phones and a desktop stay current. `useStaleOnReturn(60_000)` bumps when the page comes back after a minute away. `useRevision()` reads it.
+- **`useAsync(fn, deps, { revision })`** (also `useLoad`): `{ data, error, loading, reload, set, setData }`. Loads on mount, when deps change and when the revision moves; keeps the last data while it loads again; drops an answer a newer load overtook. `error` is the message or null.
+- **`useAction(options)`**: `{ run, busy, notify }`. `run(fn, "Logged")` is busy while it runs, toasts its error (resolving undefined), and when it worked bumps the revision (`refresh: false` to not) and toasts the message, with Undo when there is one: the run's own (`run(fn, { ok, undo: (result) => () => api.restore(result.items) })`) or what `takeUndo` gives (app-server/client's `takeChange` and an undo route: `takeUndo: () => { const c = api.takeChange(); return c && (async () => (await api.undo(c.batch)).label.replace(/^Undo: /, "Undone: ")) }`). An Undo bumps the revision after it, and text it resolves to is shown.
+- **`useNotify()`**: `{ show(text, undo?), fail(e) }` on the kit's toasts, for code outside `useAction`.
+- **`usePersisted(key, initial, { parse, serialize, merge, storage, sync })`** (also `useLocalPref`): a per-device value in localStorage as JSON, `[value, set]`. A stored object is spread over the initial one (a key added later gets its default); `parse` checks what was stored; `serialize` returning null removes the key (an empty list); failures are silent.
+- **`useMedia(query)`**: a media query, following it.
+- **`useKeyboardShortcuts(map, options)`**: a page's shortcuts in one object, `{ "/": focusSearch, "mod+k": palette, "arrowleft, a": prev, "1": () => go("curate"), space: toggle }`. Ignored while typing (shadow DOM included), with `ignore: "interactive"` on any button, link, menu or dialog too; under a sheet unless `inSheets`; on a held key unless `allowRepeat`. A handler returning false leaves the key alone; a handled key's default is prevented (and with `capture`, it runs before the page's own handlers and stops them). `parseCombo` and `matchCombo` are the matching on its own.
+- **`useEscapeKey(handler, enabled)`**: Escape from anywhere, fields included.
+
+## Charts (`@btkulka/ui-kit/charts`)
+
+Plain SVG, themed by the kit's variables: grid `--ui-line`, axis `--ui-line-2`, labels `--ui-ink-3`, the series `--ui-accent` unless given a `color` (any CSS colour or variable; lighter steps are `color-mix` tints of it). Tooltips follow hover, focus and tap; their styles are in `styles.css`.
+
+| Chart | What it takes |
+|---|---|
+| `Sparkline` | `points` (numbers, or `{ value, label }`), `width`/`height` or `fluid` (stretch to the container), `color`, `lastColor`, `area`, `min`/`max`, `onHover(point)` (a crosshair) |
+| `BarChart` | `bars` (`{ label, value \| null, segments?, detail?, soft?, name? }`; segments stack), `color`, `max` or `niceScale`, `yTicks` (`true`: 0, half, top), `formatValue`, `labelEvery`, `labelFrom` ("end" keeps the latest labelled), `labelPeak`, `labelLast`, `table` (an "As a table" twin), `tooltip`, `onPick`, `label` |
+| `LineChart` | `points` (`{ x, y }`), `yMin`/`yMax` (below zero for a balance) or `fit`, `formatY`, `formatX`, `yTicks`, `xTicks`, `endLabel`, `area`, `label` |
+| `Heatmap` | a calendar: `cells` (`{ date, ratio \| null, label, miss?, skipped?, tint? }`), `weekStart` (0 Sunday … 6), `onPick(date)`, `legend`, `formatDay`, `cell` size. One Tab stop; arrows walk days and weeks. `heatmapLayout` and `weekStartOf` are its layout on its own |
+| `HeatStrip` | a row of cells: `values`, `target`, `labels`, `size` |
+| `Ring` | `fraction`, `color`, `size`, `stroke`, `over` (drawn in danger), something in the middle |
+| `Meter` | a thin progress bar: `fraction`, `color`, `height`, `over` |
+| `StatTile` | `label`, `value`, `unit`, `sub`, `delta` (a signed `{ value, text, against, upIsGood }` coloured good or bad, or words with `deltaDir`), `eyebrow`, `caption`, `spark` (hovering it shows that point in place of the delta), `hero` |
+| `RankedBars` | `rows` (`{ name, value, sub?, color? }`), `format`, `max`, a title with each row's share, `onPick` |
+
+How the apps' own charts map onto them: habit-tracker's `BarChart`, `LineChart`, `Heatmap` and `Ring` take the same props (its `rgba(color)` tints become `color-mix`); Gourmet Guru's SpendChart is a `BarChart` with `niceScale`, `yTicks`, `formatValue={money}`, `table` and `detail` for trips, its WasteChart one with two `segments`, its Tile a `StatTile` with `sub`; Lift Planner's Sparkline and HeatStrip take `points`/`values` as they are; orange-friction's StatTile is `StatTile` with `eyebrow`, `caption`, `delta` and `spark`.
+
+## Icons: `ui-kit-icons`
+
+Builds an app's `src/icons.gen.ts` with only the icons it lists, as plain SVG markup, from the Iconify sets the app installs (`npm i -D @iconify-json/lucide`, and `@iconify-json/tabler` or others if it uses them; they are looked up from the app's folder). Add `"icons:gen": "ui-kit-icons"` to the app's scripts and an `icons.config.mjs` beside its package.json:
+
+```js
+export default {
+  out: "src/icons.gen.ts",                 // the default
+  custom: { tomato: '<path d="…"/>' },     // drawings of the app's own, on the same 24px grid ("custom:tomato")
+  lists: {                                 // IconDef[] exports, for SvgIcon and IconPicker
+    FOOD_ICONS: [["carrot", "lucide:carrot", "Carrot", "Vegetables", ["carrot", "parsnip"]], ["bread", "tabler:bread", "Bread", "Bakery", ["loaf"]]],
+  },
+  maps: { UI_ICONS: { undo: "lucide:undo-2", settings: "settings-2" } }, // name → SVG; no prefix means Lucide
+};
+```
+
+Each icon loses its own stroke settings (the page's apply), wrapping groups and Tabler's blank background; aliases resolve; an icon that isn't 24px, a missing one and two of one name in a list are errors. Maps are typed by their keys (`as const`, and `UiIconName` for `UI_ICONS`); `typedMaps: false` gives `Record<string, string>`. `ui-kit-icons --check` fails when the file on disk is out of date; `ui-kit-icons --map UI_ICONS plus x search` makes one map of Lucide icons with no config. The decisions are `src/icons-gen.ts` (`iconBody`, `buildIconsModule`), tested.
 
 ## DataBrowser
 

@@ -19,10 +19,24 @@
       "import": "./dist/esm/index.js",
       "require": "./dist/cjs/index.js"
     },
+    "./hooks": {
+      "types": "./dist/esm/hooks-entry.d.ts",
+      "import": "./dist/esm/hooks-entry.js",
+      "require": "./dist/cjs/hooks-entry.js"
+    },
+    "./charts": {
+      "types": "./dist/esm/charts/index.d.ts",
+      "import": "./dist/esm/charts/index.js",
+      "require": "./dist/cjs/charts/index.js"
+    },
     "./styles.css": "./dist/styles.css"
+  },
+  "bin": {
+    "ui-kit-icons": "./bin/ui-kit-icons.mjs"
   },
   "files": [
     "dist",
+    "bin",
     "!dist/**/*.test.*",
     "!dist/**/*.test.*.map",
     "README.md",

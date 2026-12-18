@@ -3,6 +3,38 @@
 // moves the same way (settles, never bounces; nothing moves under reduced motion), works by
 // touch, mouse and keyboard, and keeps targets at 44px or more.
 
+export {
+  bumpRevision,
+  getRevision,
+  matchCombo,
+  parseCombo,
+  useAction,
+  useAsync,
+  useEscapeKey,
+  useKeyboardShortcuts,
+  useLoad,
+  useLocalPref,
+  useMedia,
+  useNotify,
+  usePersisted,
+  useRevision,
+  useRevisionPoll,
+  useStaleOnReturn,
+  type ActionDone,
+  type Async,
+  type AsyncOptions,
+  type Combo,
+  type Notify,
+  type NotifyOptions,
+  type PersistedOptions,
+  type RevisionPollOptions,
+  type ShortcutMap,
+  type ShortcutOptions,
+  type UndoFn,
+  type UseActionOptions,
+} from "./app-hooks.js";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./error-boundary.js";
+export { Card, Confirm, Tip, type CardProps, type ConfirmProps, type TipProps } from "./extras.js";
 export { AnimatedList, type AnimatedListProps } from "./animated-list.js";
 export { Button, ConfirmButton, IconButton, type ButtonProps, type ButtonSize, type ButtonVariant, type ConfirmButtonProps, type IconButtonProps } from "./button.js";
 export { Chip, RemovableChip, type ChipProps } from "./chips.js";
