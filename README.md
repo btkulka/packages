@@ -46,6 +46,7 @@ The home for Ben's shared packages: code more than one app uses, kept in one pla
 | [`civitai-client`](civitai-client) (`@btkulka/civitai-client`) | Civitai REST API: search, models, versions by id or SHA256, images, articles, token check; a download checked by SHA256 with the token kept on Civitai’s hosts (`/node`); the LoRA strength harvest and starfall’s metadata parsers; Benhäus credential adapter (`civitai/orson`) | (orson, starfall, next) |
 | [`qr`](qr) (`@btkulka/qr`) | Dependency-free QR encoder (byte mode, v1–40, L/M/Q/H) with SVG, data-URL, canvas, PNG and terminal output; browser-safe, plus a plain-script `QR` global (`/global`) for pages that can’t load modules | (benhaus, toejam, next) |
 | [`fs-kit`](fs-kit) (`@btkulka/fs-kit`) | Atomic text/JSON writes (fsync, rename retried on Windows EPERM), mtime-cached reads, damaged JSON moved aside and reported, a log line splitter, `mapLimit` and a pool | (benhaus, reddit-search-lists, next) |
+| [`todoist-client`](todoist-client) (`@btkulka/todoist-client`) | Todoist API v1: Sync (token, commands, temp ids), Quick Add, productivity stats, comments; an in-memory copy by sync token, due/priority/restore helpers, typed errors, Benhäus credential adapter (`todoist`); browser-safe | (benhaus, next) |
 
 ## Using a package from an app
 

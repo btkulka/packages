@@ -1,0 +1,83 @@
+{
+  "name": "@btkulka/todoist-client",
+  "version": "0.1.0",
+  "description": "Todoist's API v1 for Ben's apps: a personal API token in, then the Sync endpoint (a sync token for what changed since, commands with uuids and temp ids and how each went), Quick Add, the productivity stats, a task's comments, who the token is and any other call. Stateless, with an in-memory copy kept by sync token for apps that want one (syncs in turn, deltas applied, done and deleted tasks dropped), due dates read in a time zone and moved the way Todoist's apps move them, a task as item_add takes it back, priorities either way round, and a typed TodoistError with Todoist's reason. Built on http-kit; Benhäus credential adapter (todoist). Browser-safe: no node:* imports, no Buffer.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "todoist-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "Todoist",
+      "docs": "https://app.todoist.com/app/settings/integrations/developer",
+      "fields": [
+        {
+          "name": "token",
+          "label": "API token (Settings › Integrations › Developer)",
+          "secret": true,
+          "env": "TODOIST_API_TOKEN"
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://api.todoist.com/api/v1/user",
+        "headers": {
+          "Authorization": "Bearer {token}"
+        },
+        "expect": [
+          200
+        ],
+        "hints": [
+          {
+            "status": 401,
+            "message": "Todoist didn't accept the token: copy it again from Settings › Integrations › Developer (it changes if you issue a new one)."
+          },
+          {
+            "status": 403,
+            "message": "Todoist refused the token. Copy the API token from Settings › Integrations › Developer, not an app's OAuth token."
+          },
+          {
+            "status": 429,
+            "message": "Todoist's rate limit for this token is used up for now; test again in a few minutes."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}
