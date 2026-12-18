@@ -1,7 +1,7 @@
-// Builds the claude-usage skill: bundles cli/usage.ts (with the package's src) into one Node 18+ file,
-// skill/claude-usage/scripts/usage.mjs, checks the folder against FM's Skill Store rules (gt-api
+// Builds the ai-usage skill: bundles cli/usage.ts (with the package's src) into one Node 18+ file,
+// skill/ai-usage/scripts/usage.mjs, checks the folder against FM's Skill Store rules (gt-api
 // _shared/skills/bundle.ts: name, description, XML-like tags, file count and sizes), and zips it as
-// claude-usage/… to the path given (default: Downloads/claude-usage-skill.zip).
+// ai-usage/… to the path given (default: Downloads/ai-usage-skill.zip).
 //
 //   node cli/build-skill.mjs [out.zip]
 
@@ -13,8 +13,8 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), "..");
-const skill = join(pkg, "skill", "claude-usage");
-const out = process.argv[2] ?? join(homedir(), "Downloads", "claude-usage-skill.zip");
+const skill = join(pkg, "skill", "ai-usage");
+const out = process.argv[2] ?? join(homedir(), "Downloads", "ai-usage-skill.zip");
 
 await build({
   entryPoints: [join(pkg, "cli", "usage.ts")],
@@ -24,7 +24,7 @@ await build({
   format: "esm",
   target: "node18",
   legalComments: "none",
-  banner: { js: "// claude-usage: Claude usage by project, as shares of the plan. Built from @btkulka/claude-usage; run with node." },
+  banner: { js: "// ai-usage: AI usage by project, as shares of each account plan. Built from @btkulka/ai-usage; run with node." },
 });
 
 /* ---------------------------------------------------------------- the store's checks */
@@ -56,6 +56,7 @@ const notes = [];
 if ([...description].length > 1024) problems.push(`Description is ${[...description].length} characters (max 1024).`);
 const tag = /<\/?[A-Za-z][\w.:-]*(?:\s[^<>]*)?\/?>/.exec(description);
 if (tag) problems.push(`Description has an XML-like tag: ${tag[0]}`);
+notes.push("At upload, pick works in: Claude Code only (it reads files on the computer it runs on).");
 for (const w of ["anthropic", "claude"]) if (name.includes(w)) notes.push(`name has "${w}": the store marks it Claude Code only (claude.ai's upload rejects it), which it is anyway.`);
 if (files.length > 200) problems.push("More than 200 files.");
 const sizes = files.map((f) => statSync(join(skill, f)).size);
@@ -88,7 +89,7 @@ let offset = 0;
 for (const f of files) {
   const data = readFileSync(join(skill, f));
   const packed = deflateRawSync(data, { level: 9 });
-  const nameBuf = Buffer.from(`claude-usage/${f}`, "utf8");
+  const nameBuf = Buffer.from(`ai-usage/${f}`, "utf8");
   const crc = crc32(data);
   // DOS time 2000-01-01 00:00, so the same content zips to the same bytes.
   const time = 0;

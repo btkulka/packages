@@ -2,7 +2,7 @@
 
 /**
  * A folder as the part after a root folder named `root` ("source" by default), lower case with forward slashes, so
- * D:\source\toejam and ~/source/toejam are both "toejam". The root itself is "", and a folder outside it has none.
+ * D:\source\music\toejam and ~/source/toejam are both "toejam". The root itself is "", and a folder outside it has none.
  */
 export function folderKey(path?: string, root = "source"): string | undefined {
   if (!path) return undefined;

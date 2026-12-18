@@ -1,13 +1,15 @@
-// The claude-usage skill's script (bundled into skill/claude-usage/scripts/usage.mjs by build-skill.mjs): one
-// person's Claude usage on this computer, by the projects they name, as shares of their plan. It reads Claude Code's
-// transcripts (and a claude.ai data export when given one), keeps what it read in its own folder so sessions survive
-// Claude Code's 30-day cleanup, and writes an HTML report. No Benhäus, no npm install: Node 18+ and nothing else.
+// The ai-usage skill's script (bundled into skill/ai-usage/scripts/usage.mjs by build-skill.mjs): one person's AI
+// usage on this computer (Claude so far), by the projects they name, as shares of their accounts' plans, with what's
+// owed between the payers. It reads Claude Code's transcripts (and a claude.ai data export when given one), keeps what
+// it read in its own folder so sessions survive Claude Code's 30-day cleanup, and writes an HTML report. No Benhäus,
+// no npm install: Node 18+ and nothing else.
 //
-// State: $CLAUDE_USAGE_HOME, else <Claude Code's folder>/claude-usage: config.json (the person's projects, plan and
-// choices), scan.json (what the transcripts held, read incrementally) and chats.json (a claude.ai export, estimated).
+// State: $AI_USAGE_HOME, else <Claude Code's folder>/ai-usage (a claude-usage folder from the skill's first version is
+// copied in once): config.json (projects, accounts, payers and choices), scan.json (what the transcripts held, read
+// incrementally) and chats.json (a claude.ai export, estimated).
 
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -40,7 +42,13 @@ import { zipEntry } from "./zip.js";
 /* ---------------------------------------------------------------- where things are */
 
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-const HOME = process.env.CLAUDE_USAGE_HOME || join(CLAUDE_DIR, "claude-usage");
+const HOME = process.env.AI_USAGE_HOME || process.env.CLAUDE_USAGE_HOME || join(CLAUDE_DIR, "ai-usage");
+// The first version kept its state in <Claude Code's folder>/claude-usage: copied here once.
+const OLD_HOME = join(CLAUDE_DIR, "claude-usage");
+if (!process.env.AI_USAGE_HOME && !process.env.CLAUDE_USAGE_HOME && !existsSync(HOME) && existsSync(OLD_HOME)) {
+  mkdirSync(HOME, { recursive: true });
+  for (const n of readdirSync(OLD_HOME)) if (n.endsWith(".json")) copyFileSync(join(OLD_HOME, n), join(HOME, n));
+}
 const file = (name: string) => join(HOME, name);
 const readJson = <T>(name: string, fallback: T): T => {
   try {
@@ -54,18 +62,25 @@ const writeJson = (name: string, v: unknown) => {
   writeFileSync(file(name), JSON.stringify(v, null, name === "config.json" ? 2 : 0));
 };
 
-interface Config {
-  /** The projects usage is grouped by, in the order they're shown. */
-  projects: string[];
-  /** The plan's monthly price, tax included. */
+/** An account: a provider's plan (Claude so far), what it costs a month with tax, the day it renews, and who pays it. */
+interface Account {
+  name: string;
+  provider: "claude";
   monthly: number;
-  /** The plan's first day: each period starts on this day of the month. */
   start: string;
+  /** The payer of the plan (one of the payers' names); without payers there's no owed ledger. */
+  payer?: string;
   /** The model claude.ai chats are priced as (their export doesn't say). */
   chatModel: string;
-  /** Who pays the plan, and who pays for which projects' share of it. Without parties there's no owed ledger. */
-  payer?: string;
-  parties?: Record<string, string[]>;
+}
+
+interface Config {
+  v: 2;
+  /** The projects usage is grouped by, in the order they're shown. */
+  projects: string[];
+  accounts: Account[];
+  /** Payer → the projects whose share they pay. Without payers there's no owed ledger. */
+  payers?: Record<string, string[]>;
   /** Folder (a path prefix) → project. */
   rules: Record<string, string>;
   /** Item key → project. */
@@ -76,8 +91,22 @@ interface Config {
   fixed: Record<string, { party: string; amount: number }>;
   payments: (Payment & { party: string })[];
 }
-const DEFAULTS: Config = { projects: [], monthly: 0, start: "", chatModel: "claude-opus-5-5", rules: {}, assign: {}, splits: {}, fixed: {}, payments: [] };
-const loadConfig = (): Config => ({ ...DEFAULTS, ...readJson<Partial<Config>>("config.json", {}) });
+const DEFAULTS: Config = { v: 2, projects: [], accounts: [], rules: {}, assign: {}, splits: {}, fixed: {}, payments: [] };
+/** The config, a first version's (one plan, parties) read as this one's (an account, payers). */
+function loadConfig(): Config {
+  const raw = readJson<Partial<Config> & { monthly?: number; start?: string; chatModel?: string; payer?: string; parties?: Record<string, string[]> }>("config.json", {});
+  const { monthly, start, chatModel, payer, parties, ...rest } = raw;
+  const c: Config = { ...DEFAULTS, ...rest, v: 2 };
+  if (!c.accounts?.length && (monthly || start)) c.accounts = [{ name: "Claude", provider: "claude", monthly: monthly ?? 0, start: start ?? "", chatModel: chatModel ?? "claude-opus-5-5", ...(payer && { payer }) }];
+  if (!c.payers && parties) c.payers = parties;
+  return c;
+}
+/** The Claude account (the only provider so far), made when the first plan detail is set. */
+const claudeAccount = (c: Config): Account => {
+  let a = c.accounts.find((x) => x.provider === "claude");
+  if (!a) c.accounts.push((a = { name: "Claude", provider: "claude", monthly: 0, start: "", chatModel: "claude-opus-5-5" }));
+  return a;
+};
 
 /* ---------------------------------------------------------------- reading the transcripts */
 
@@ -216,7 +245,8 @@ const sourceOf = (entry?: string) => (entry?.startsWith("sdk-") ? "Agent SDK and
 
 function load() {
   const c = loadConfig();
-  if (!c.projects.length || !c.monthly || !c.start) throw new Error("Not set up yet: run config --projects \"A,B\" --monthly <price with tax> --start <YYYY-MM-DD> first.");
+  const acc = c.accounts.find((x) => x.provider === "claude");
+  if (!c.projects.length || !acc?.monthly || !acc.start) throw new Error("Not set up yet: run config --projects \"A,B\" --monthly <price with tax> --start <YYYY-MM-DD> first.");
   const s = readJson<ScanFile>("scan.json", { v: 1, files: {}, sessions: {}, ids: [] });
   const chats = readJson<{ chats: EstimatedChat[]; file?: string; importedAt?: string }>("chats.json", { chats: [] });
   const matchers: Matcher[] = Object.entries(c.rules).map(([prefix, project]) => ({ prefix: pathKey(prefix)!, project, how: "rule" }));
@@ -239,20 +269,20 @@ function load() {
   }
   for (const ch of chats.chats) {
     const key = `chat:${ch.id}`;
-    const days: Days = Object.fromEntries(Object.entries(ch.days).map(([d, t]) => [d, { [c.chatModel]: t }]));
+    const days: Days = Object.fromEntries(Object.entries(ch.days).map(([d, t]) => [d, { [acc.chatModel]: t }]));
     raw.push({ key, kind: "chat", source: "claude.ai chats (estimated)", title: ch.title, start: ch.start, end: ch.end, msgs: ch.msgs, days, estimated: true, ...place(key) });
   }
   const allDays = raw.flatMap((r) => Object.keys(r.days)).sort();
-  const periods = periodsOf(c.start, dayOf(new Date()), allDays[0]);
+  const periods = periodsOf(acc.start, dayOf(new Date()), allDays[0]);
   const items = raw.map((r) => itemize(r, periods) as Item);
-  const partyOf = (p: string) => Object.entries(c.parties ?? {}).find(([, ps]) => ps.some((x) => x.toLowerCase() === p.toLowerCase()))?.[0] ?? c.payer ?? "plan";
-  const summaries = splitPeriods(items, periods, { projects: c.projects, fee: c.monthly, partyOf, restParty: c.payer ?? "plan", fixed: c.fixed });
+  const partyOf = (p: string) => Object.entries(c.payers ?? {}).find(([, ps]) => ps.some((x) => x.toLowerCase() === p.toLowerCase()))?.[0] ?? acc.payer ?? "plan";
+  const summaries = splitPeriods(items, periods, { projects: c.projects, fee: acc.monthly, partyOf, restParty: acc.payer ?? "plan", fixed: c.fixed });
   // Each period's plan dollars per API dollar: an item's share of the plan is its usage at that rate.
   const rate = Object.fromEntries(summaries.map((p) => [p.key, p.billed && p.subUsd > 0 ? p.fee / p.subUsd : 0]));
   const planOf = (it: Item, period?: string) =>
     period ? (it.periods[period]?.usd ?? 0) * (rate[period] ?? 0) : Object.entries(it.periods).reduce((t, [k, n]) => t + n.usd * (rate[k] ?? 0), 0);
   const assumed = [...new Set(items.flatMap((i) => i.models))].map((m) => ({ m, p: priceOf(m) })).filter((x) => x.p.assumed).map((x) => `${x.m} priced as ${x.p.as}`);
-  return { c, items, periods, summaries, planOf, partyOf, chats, scannedAt: s.at, assumed };
+  return { c, acc, items, periods, summaries, planOf, partyOf, chats, scannedAt: s.at, assumed };
 }
 type Loaded = ReturnType<typeof load>;
 
@@ -264,12 +294,12 @@ const pickPeriod = (L: Loaded, arg?: string): PeriodSplit | undefined => {
   return p;
 };
 
-/** What each non-paying party owes the plan's payer. */
+/** What each payer who doesn't pay the plan owes the one who does. */
 function ledgers(L: Loaded) {
-  const { c } = L;
-  if (!c.payer || !c.parties) return [];
-  return Object.keys(c.parties)
-    .filter((party) => party !== c.payer)
+  const { c, acc } = L;
+  if (!acc.payer || !c.payers) return [];
+  return Object.keys(c.payers)
+    .filter((party) => party !== acc.payer)
     .map((party) => ({
       party,
       ...ledgerFor(L.summaries, party, c.payments.filter((p) => p.party === party), (s) => `${s.label}: ${party}'s projects' share${s.fixed ? " (set by hand)" : ""}`),
@@ -304,12 +334,12 @@ function summaryText(L: Loaded, period?: PeriodSplit): string {
     lines.push(`${p.label}${p.current ? " (so far)" : ""}: plan ${usd(p.fee)}`);
     for (const id of L.c.projects) {
       const t = p.byProject[id];
-      if (t && (t.share > 0.005 || t.usd > 0)) lines.push(`  ${id}: ${usd(t.share)}${L.c.parties ? ` (${L.partyOf(id)})` : ""}`);
+      if (t && (t.share > 0.005 || t.usd > 0)) lines.push(`  ${id}: ${usd(t.share)}${L.c.payers ? ` (${L.partyOf(id)})` : ""}`);
     }
     const none = p.byProject[NONE];
     if (none.usd > 0) lines.push(`  unassigned: ${usd(none.usd * (p.subUsd > 0 ? p.fee / p.subUsd : 0))} of the plan waiting, ${L.items.filter((i) => i.project === NONE && i.periods[p.key]).length} items`);
   }
-  for (const l of ledgers(L)) lines.push(`${l.party} owes ${L.c.payer}: ${usd(l.balance)}`);
+  for (const l of ledgers(L)) lines.push(`${l.party} owes ${L.acc.payer}: ${usd(l.balance)}`);
   if (L.assumed.length) lines.push(`Prices assumed: ${L.assumed.join(", ")}`);
   return lines.join("\n");
 }
@@ -326,18 +356,18 @@ function rowOf(L: Loaded, i: Item, period?: string) {
   };
 }
 
-const HELP = `claude-usage: Claude usage by project, as shares of the plan.
+const HELP = `ai-usage: AI usage by project, as shares of each account's plan.
 
   config [--projects "A,B,C"] [--monthly 216.50] [--start 2026-09-05] [--chat-model claude-opus-5-5]
-         [--payer A] [--party "Me=B,C"] [--party "A=A"]          set up (or --show)
+         [--payer A] [--payer-of "Me=B,C"] [--payer-of "A=A"]    set up the projects, the Claude account and payers (or --show)
   scan [--chats <conversations zip or json>]                     read new usage, then the summary
   summary [--period <YYYY-MM-DD>|all] [--json]                   each period's split
   list [--unassigned] [--project P] [--period ..|all] [--search words] [--limit 50] [--json]
   assign <project|none> <key...>                                 put items in a project
   split <key...> --weights "A=60,B=40"                           share items across projects
   rule <folder> <project|none>                                   every session in a folder
-  pay <amount> [--party P] [--date YYYY-MM-DD] [--note text]     log a payment toward what's owed
-  share <period> <amount> [--party P] | share <period> --clear   set a party's share of a period by hand
+  pay <amount> [--payer P] [--date YYYY-MM-DD] [--note text]     log a payer's payment toward what's owed
+  share <period> <amount> [--payer P] | share <period> --clear   set a payer's share of a period by hand
   report [--out file.html] [--no-open]                           the HTML report
 State: ${HOME}`;
 
@@ -349,25 +379,29 @@ async function main() {
     case "config": {
       const c = loadConfig();
       if (flags.projects) c.projects = String(str(flags.projects)).split(",").map((x) => x.trim()).filter(Boolean);
-      if (flags.monthly) c.monthly = Number(str(flags.monthly));
-      if (flags.start) {
-        const s = String(str(flags.start));
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error("--start is a date, YYYY-MM-DD.");
-        c.start = s;
+      if (flags.monthly || flags.start || flags["chat-model"] || flags.payer || flags["account-name"]) {
+        const a = claudeAccount(c);
+        if (flags.monthly) a.monthly = Number(str(flags.monthly));
+        if (flags.start) {
+          const s = String(str(flags.start));
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error("--start is a date, YYYY-MM-DD.");
+          a.start = s;
+        }
+        if (flags["chat-model"]) a.chatModel = String(str(flags["chat-model"]));
+        if (flags.payer) a.payer = String(str(flags.payer));
+        if (flags["account-name"]) a.name = String(str(flags["account-name"]));
       }
-      if (flags["chat-model"]) c.chatModel = String(str(flags["chat-model"]));
-      if (flags.payer) c.payer = String(str(flags.payer));
-      for (const p of list(flags.party)) {
+      for (const p of [...list(flags["payer-of"]), ...list(flags.party)]) {
         const [name, ps] = p.split("=");
-        c.parties = { ...(c.parties ?? {}), [name.trim()]: (ps ?? "").split(",").map((x) => needProject(c, x)) };
+        c.payers = { ...(c.payers ?? {}), [name.trim()]: (ps ?? "").split(",").filter((x) => x.trim()).map((x) => needProject(c, x)) };
       }
-      if (flags["no-parties"]) {
-        delete c.parties;
-        delete c.payer;
+      if (flags["no-payers"] || flags["no-parties"]) {
+        delete c.payers;
+        for (const a of c.accounts) delete a.payer;
       }
-      if (c.payer && c.parties && !c.parties[c.payer]) throw new Error(`The payer "${c.payer}" isn't one of the parties (${Object.keys(c.parties).join(", ")}): --payer names a party, like --party "${c.payer}=…".`);
+      for (const a of c.accounts) if (a.payer && c.payers && !c.payers[a.payer]) throw new Error(`The ${a.name} plan's payer "${a.payer}" isn't one of the payers (${Object.keys(c.payers).join(", ")}): name them with --payer-of "${a.payer}=…".`);
       writeJson("config.json", c);
-      return out(c, `Saved ${file("config.json")}:\n${JSON.stringify({ projects: c.projects, monthly: c.monthly, start: c.start, payer: c.payer, parties: c.parties, rules: c.rules }, null, 2)}`);
+      return out(c, `Saved ${file("config.json")}:\n${JSON.stringify({ projects: c.projects, accounts: c.accounts, payers: c.payers, rules: c.rules }, null, 2)}`);
     }
     case "scan": {
       const got = await scan();
@@ -384,7 +418,7 @@ async function main() {
       if (json)
         return out({
           periods: (p ? [p] : L.summaries).map((s) => ({ period: s.key, label: s.label, fee: s.fee, current: s.current, shares: s.shares, projects: Object.fromEntries(L.c.projects.map((id) => [id, Math.round(s.byProject[id].share * 100) / 100])), unassigned_items: L.items.filter((i) => i.project === NONE && i.periods[s.key]).length })),
-          owed: ledgers(L).map((l) => ({ party: l.party, to: L.c.payer, balance: l.balance })),
+          owed: ledgers(L).map((l) => ({ payer: l.party, to: L.acc.payer, balance: l.balance })),
         });
       return out(null, summaryText(L, p));
     }
@@ -449,8 +483,9 @@ async function main() {
       const c = loadConfig();
       const amount = Number(args[0]);
       if (!(amount > 0)) throw new Error("pay <amount>");
-      const party = str(flags.party) ?? Object.keys(c.parties ?? {}).find((x) => x !== c.payer);
-      if (!party) throw new Error("Set parties first (config --payer … --party …): a payment is one party's toward the plan's payer.");
+      const planPayer = c.accounts[0]?.payer;
+      const party = str(flags.payer) ?? str(flags.party) ?? Object.keys(c.payers ?? {}).find((x) => x !== planPayer);
+      if (!party) throw new Error("Set payers first (config --payer … --payer-of …): a payment is one payer's toward the plan's payer.");
       const p = { id: `p${Date.now().toString(36)}`, date: str(flags.date) ?? dayOf(new Date()), amount, party, ...(str(flags.note) && { note: str(flags.note) }) };
       c.payments.push(p);
       writeJson("config.json", c);
@@ -461,7 +496,7 @@ async function main() {
       const [period, amount] = args;
       if (!period) throw new Error("share <period> <amount> [--party P] | share <period> --clear");
       if (flags.clear) delete c.fixed[period];
-      else c.fixed[period] = { party: str(flags.party) ?? Object.keys(c.parties ?? {}).find((x) => x !== c.payer) ?? "plan", amount: Number(amount) };
+      else c.fixed[period] = { party: str(flags.payer) ?? str(flags.party) ?? Object.keys(c.payers ?? {}).find((x) => x !== c.accounts[0]?.payer) ?? "plan", amount: Number(amount) };
       writeJson("config.json", c);
       return out(c.fixed, flags.clear ? `${period}: back to the split by usage.` : `${period}: ${c.fixed[period].party}'s share set to ${usd(c.fixed[period].amount)}.`);
     }
@@ -510,7 +545,7 @@ function report(L: Loaded): string {
     .join("");
   const ledgerHtml = owed
     .map(
-      (l) => `<section><h2>${esc(l.party)} owes ${esc(c.payer)}: ${usd(l.balance)}</h2><table><tr><th>Date</th><th>What</th><th class="n">Amount</th><th class="n">Balance</th></tr>${l.rows
+      (l) => `<section><h2>${esc(l.party)} owes ${esc(L.acc.payer)}: ${usd(l.balance)}</h2><table><tr><th>Date</th><th>What</th><th class="n">Amount</th><th class="n">Balance</th></tr>${l.rows
         .map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.label)}${r.running ? " <em>still running</em>" : ""}</td><td class="n">${usd(r.amount, true)}</td><td class="n">${usd(r.balance, true)}</td></tr>`)
         .join("")}</table></section>`,
     )
@@ -542,7 +577,7 @@ em{font-style:normal;color:var(--ink2);font-size:12px}.sub{color:var(--ink2);fon
 .lg{display:inline-flex;align-items:center;gap:6px;margin:8px 14px 0 0;color:var(--ink2)}.lg i,.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
 </style></head><body><main>
 <h1>Claude usage by project</h1>
-<div class="meta">Plan ${usd(c.monthly, true)} a month from ${esc(c.start)} · ${L.items.length} sessions and chats · read ${esc((L.scannedAt ?? "").slice(0, 16).replace("T", " "))} on ${esc(hostname())}${L.chats.importedAt ? ` · claude.ai chats estimated from an export of ${esc(L.chats.importedAt.slice(0, 10))}` : ""}</div>
+<div class="meta">${esc(L.acc.name)} plan ${usd(L.acc.monthly, true)} a month from ${esc(L.acc.start)} · ${L.items.length} sessions and chats · read ${esc((L.scannedAt ?? "").slice(0, 16).replace("T", " "))} on ${esc(hostname())}${L.chats.importedAt ? ` · claude.ai chats estimated from an export of ${esc(L.chats.importedAt.slice(0, 10))}` : ""}</div>
 <p class="meta">Each month's plan is split by what each project used, weighed at API list prices. Unassigned usage waits outside the split until it's assigned.</p>
 ${ledgerHtml}
 <section><h2>The plan, by month</h2><div>${legend}</div><table><tr><th>Period</th><th>Split</th>${c.projects.map((p) => `<th class="n">${esc(p)}</th>`).join("")}<th class="n">Plan</th></tr>${periodRows}</table></section>

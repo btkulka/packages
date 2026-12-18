@@ -1,11 +1,11 @@
 {
-  "name": "@btkulka/claude-usage",
+  "name": "@btkulka/ai-usage",
   "version": "0.1.0",
-  "description": "Claude usage by project, priced: Claude Code transcript lines and claude.ai exports read into tokens by day and model, API list prices (cache writes 5m/1h, fast mode), billing periods from a plan's start day, items split across projects, each period's flat fee shared out by usage, and an owed ledger between the parties who pay. Pure and browser-safe (no node:* imports); Benhäus's Claude page and the portable claude-usage skill both run on it.",
+  "description": "AI usage by project, priced: Claude Code transcript lines and claude.ai exports (chats, and Projects as hints) read into tokens by day and model, API list prices (cache writes 5m/1h, fast mode), billing periods from a plan's start day, items split across projects, each period's flat fee shared out by usage, and an owed ledger between the payers. Pure and browser-safe (no node:* imports); Benhäus's AI Usage page and the portable ai-usage skill both run on it.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/btkulka/packages.git",
-    "directory": "claude-usage"
+    "directory": "ai-usage"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
