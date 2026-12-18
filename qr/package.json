@@ -1,0 +1,44 @@
+{
+  "name": "@btkulka/qr",
+  "version": "0.1.0",
+  "description": "A QR code encoder with no dependencies: any text in byte mode (UTF-8), versions 1 to 40, error correction L, M, Q or H, the best-scoring mask. Gives the module matrix and draws it: an SVG string, an SVG data: URL, a 2D canvas, a PNG data: URL, terminal text. Browser-safe (no node:* imports, no DOM types), and also built as a plain script with a QR global for pages without a bundler.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "qr"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./global": "./dist/qr.global.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs && node scripts/global.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "jsqr": "^1.4.0",
+    "typescript": "^5.9.3"
+  }
+}
