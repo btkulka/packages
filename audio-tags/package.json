@@ -1,0 +1,42 @@
+{
+  "name": "@btkulka/audio-tags",
+  "version": "0.1.0",
+  "description": "Tags inside audio files, read and written by hand: ID3v2.2/2.3/2.4 and ID3v1, APEv2, RIFF INFO/bext/acid, the AIFF text chunks, FLAC and Ogg Vorbis comments with pictures, the M4A ilst; one flat set of fields (title, artist, BPM, key, remixer, ISRC…) out of all of it; a tagged copy of a WAV, AIFF, MP3 or FLAC (audio to the byte, foreign frames kept, written to a temp file and renamed). Also: a file's real format from its first bytes, duration and format from the headers (WAV/RF64, AIFF, FLAC, MP3, MP4), image size, the AIFC header repair and the byte-swapped-PCM check, the audio extensions and a recursive walk. Node only, no runtime dependencies.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "audio-tags"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}
