@@ -251,8 +251,8 @@ class Speaker {
   private async read(job: Job, gen: number) {
     const { transport: t, host, chat, voice } = job.o;
     if (host && t?.speak) {
-      // The host's voice, a paragraph or so at a time, the next fetched while this one plays.
-      const parts = speechChunks(job.text, 600);
+      // The host's voice, a few sentences at a time (so the first are heard soon), the next made while this one plays.
+      const parts = speechChunks(job.text, 280);
       let next = t.speak(parts[0], chat);
       for (let i = 0; i < parts.length; i++) {
         const audio = await next;
@@ -325,16 +325,73 @@ export const speaker = new Speaker();
 /** What's being read aloud, kept up. */
 export const useSpeaking = (): SpeakState => useSyncExternalStore(speaker.subscribe, () => speaker.state, () => speaker.state);
 
-/* ------------------------------------------------------------- dictation */
+/* ------------------------------------------------------------ live words */
 
 /** Dictation stops by itself after this long. */
 const MAX_DICTATION_MS = 3 * 60_000;
 /** Shorter than this is a click, not words. */
 const MIN_CLIP_MS = 350;
+/** While someone talks, what they've said so far is written down this often (a warm whisper-server does a clip in ~0.2 s). */
+const LIVE_MS = 900;
+
+/**
+ * The words so far, while someone talks: every LIVE_MS the clip so far (`take`) is transcribed, one at a time (a
+ * tick is skipped while one's out), so they see what's heard as they say it. stop() keeps the words and drops
+ * what's on its way; set() puts the final transcription (or "") in their place.
+ */
+function useLiveWords(transcribe: (wav: Uint8Array) => Promise<string>) {
+  const [words, setWords] = useState("");
+  const gen = useRef(0);
+  const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const fn = useRef(transcribe);
+  fn.current = transcribe;
+
+  const stop = useCallback(() => {
+    clearInterval(timer.current);
+    timer.current = undefined;
+    gen.current++;
+  }, []);
+
+  const run = useCallback(
+    (take: () => { frames: Float32Array[]; rate: number } | undefined) => {
+      stop();
+      const g = gen.current;
+      let busy = false;
+      let had = 0;
+      timer.current = setInterval(() => {
+        const clip = busy ? undefined : take();
+        if (!clip || clip.frames.length === had) return;
+        const ms = clip.frames.reduce((n, f) => n + f.length, 0) / (clip.rate / 1000);
+        if (ms < MIN_CLIP_MS) return;
+        busy = true;
+        had = clip.frames.length;
+        fn.current(speechWav(clip.frames, clip.rate))
+          .then((w) => g === gen.current && w && setWords(w))
+          // The final transcription says what went wrong, if anything did.
+          .catch(() => undefined)
+          .finally(() => (busy = false));
+      }, LIVE_MS);
+    },
+    [stop],
+  );
+
+  const set = useCallback(
+    (w: string) => {
+      stop();
+      setWords(w);
+    },
+    [stop],
+  );
+
+  useEffect(() => stop, [stop]);
+  return { words, run, stop, set };
+}
+
+/* ------------------------------------------------------------- dictation */
 
 export type DictationState = "idle" | "opening" | "recording" | "transcribing";
 
-/** The mic into the box: start, talk, stop, and the words come back (`onText`). */
+/** The mic into the box: start, talk, stop, and the words come back (`onText`); `words` is what's heard so far, as they talk. */
 export function useDictation(o: { transport: ClaudeTransport; chat: string; onText: (text: string) => void; onError: (message: string) => void }) {
   const [state, setState] = useState<DictationState>("idle");
   const [since, setSince] = useState(0);
@@ -344,9 +401,11 @@ export function useDictation(o: { transport: ClaudeTransport; chat: string; onTe
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const opts = useRef(o);
   opts.current = o;
+  const live = useLiveWords((data) => opts.current.transport.transcribe!({ data, type: "audio/wav" }, opts.current.chat));
 
   const close = () => {
     clearTimeout(timer.current);
+    live.stop();
     mic.current?.close();
     mic.current = undefined;
     level.current = 0;
@@ -359,7 +418,10 @@ export function useDictation(o: { transport: ClaudeTransport; chat: string; onTe
     frames.current = [];
     close();
     const ms = clip.reduce((n, f) => n + f.length, 0) / (m.rate / 1000);
-    if (ms < MIN_CLIP_MS) return setState("idle");
+    if (ms < MIN_CLIP_MS) {
+      live.set("");
+      return setState("idle");
+    }
     setState("transcribing");
     try {
       const { transport: t, chat } = opts.current;
@@ -369,6 +431,7 @@ export function useDictation(o: { transport: ClaudeTransport; chat: string; onTe
     } catch (e) {
       opts.current.onError(e instanceof Error ? e.message : String(e));
     } finally {
+      live.set("");
       setState("idle");
     }
   }, []);
@@ -385,6 +448,7 @@ export function useDictation(o: { transport: ClaudeTransport; chat: string; onTe
         frames.current.push(f);
         level.current = l;
       };
+      live.run(() => (mic.current === m ? { frames: frames.current.slice(), rate: m.rate } : undefined));
       setSince(Date.now());
       setState("recording");
       timer.current = setTimeout(() => void stop(), MAX_DICTATION_MS);
@@ -397,13 +461,14 @@ export function useDictation(o: { transport: ClaudeTransport; chat: string; onTe
   const cancel = useCallback(() => {
     frames.current = [];
     close();
+    live.set("");
     setState("idle");
   }, []);
 
   // A chat switched away from, or the composer gone: the mic goes.
   useEffect(() => cancel, [o.chat]);
 
-  return { state, since, level, start, stop, cancel };
+  return { state, since, level, words: live.words, start, stop, cancel };
 }
 
 /* ------------------------------------------------------------ voice mode */
@@ -449,6 +514,8 @@ export function useVoiceMode(o: {
   const said = useRef(new Set<string>());
   const opts = useRef(o);
   opts.current = o;
+  // What's heard so far, as they talk; then what was heard, until it's sent.
+  const live = useLiveWords((data) => opts.current.transport.transcribe!({ data, type: "audio/wav" }, opts.current.chat.id));
 
   const setPhase = (p: VoicePhase) => {
     phaseRef.current = p;
@@ -476,6 +543,7 @@ export function useVoiceMode(o: {
 
   const heard = async (clip: Float32Array[], rate: number) => {
     setPhase("transcribing");
+    live.stop();
     const { transport: t, chat } = opts.current;
     let text = "";
     try {
@@ -483,10 +551,12 @@ export function useVoiceMode(o: {
     } catch (e) {
       opts.current.onError(e instanceof Error ? e.message : String(e));
     }
-    if (phaseRef.current !== "transcribing") return;
+    if (phaseRef.current !== "transcribing") return live.set("");
+    live.set(text);
     if (!text) return setPhase("listening");
     const ask = opts.current.chat.asks[0];
     if (ask) {
+      live.set("");
       // An ask waits on yes or no.
       const yes = YES.test(text);
       if (yes || NO.test(text)) {
@@ -504,6 +574,8 @@ export function useVoiceMode(o: {
     } catch (e) {
       opts.current.onError(e instanceof Error ? e.message : String(e));
       setPhase("listening");
+    } finally {
+      live.set("");
     }
   };
 
@@ -517,6 +589,7 @@ export function useVoiceMode(o: {
     if (r === "start") {
       frames.current = [...preroll.current, frame];
       setPhase("hearing");
+      live.run(() => (phaseRef.current === "hearing" && mic.current === m ? { frames: frames.current.slice(), rate: m.rate } : undefined));
     } else if (v.speaking) frames.current.push(frame);
     else {
       // A little of what came before, so the first word isn't clipped.
@@ -527,7 +600,10 @@ export function useVoiceMode(o: {
       const clip = frames.current;
       frames.current = [];
       preroll.current = [];
-      if ((clip.length * m.frameMs) < MIN_CLIP_MS + 1100) return setPhase("listening");
+      if ((clip.length * m.frameMs) < MIN_CLIP_MS + 1100) {
+        live.set("");
+        return setPhase("listening");
+      }
       void heard(clip, m.rate);
     }
   };
@@ -538,6 +614,7 @@ export function useVoiceMode(o: {
     vad.current = undefined;
     frames.current = [];
     level.current = 0;
+    live.set("");
     if (phaseRef.current !== "off") speaker.stop();
     setPhase("off");
   }, []);
@@ -567,6 +644,7 @@ export function useVoiceMode(o: {
     if (phaseRef.current === "off") return;
     speaker.stop();
     frames.current = [];
+    live.set("");
     setPhase("paused");
   }, []);
   const resume = useCallback(() => {
@@ -623,7 +701,7 @@ export function useVoiceMode(o: {
   // Another chat, or the chat gone: voice mode ends.
   useEffect(() => end, [o.chat.id]);
 
-  return { phase, level, start, end, pause, resume, skip };
+  return { phase, level, words: live.words, start, end, pause, resume, skip };
 }
 
 /** Voice mode's state, as a line under it. */

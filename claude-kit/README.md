@@ -10,7 +10,7 @@ Claude Code chats in any of Ben's apps, the way the Benhäus panel has them. Eac
 - **carousels to pick from**: two or more images in a row in a reply
 - **blocks**: Claude asks with `await_feedback` (pick images, one carousel or grouped; choose; confirm; a form; an app's own page) or AskUserQuestion, and waits for the answer ([chat-blocks](../chat-blocks))
 - **the page's context**: what's on screen, as chips over the box that go with the next message (and wait until it changes once Claude has it); the person can leave one out
-- **voice**: a mic in the box for dictation, a hands-free voice mode (say something, hear the reply, carry on), and Read aloud on every reply. Speech to text runs on this machine with whisper.cpp (`@btkulka/claude-kit/voice`)
+- **voice**: a mic in the box for dictation, a hands-free voice mode (say something, hear the reply, carry on), and Read aloud on every reply. Hearing and speaking run on this machine, free: whisper.cpp and Piper (`@btkulka/claude-kit/voice`)
 - **several chats** as chips
 - **Past chats**: picks up any conversation Claude Code kept, the app's own or a terminal's
 - **Continue in terminal**
@@ -22,7 +22,7 @@ It was lifted out of Benhäus (`src/main/claude.ts`, `shell/ClaudePanel.tsx`), a
 |---|---|---|
 | `@btkulka/claude-kit` | anywhere | Types, the change protocol (`applyChat`, `applyChats`, `applyStream`, `diffItems`), `MODES`, `chatWord`, `chatsWord`, `modelName`. |
 | `@btkulka/claude-kit/host` | Node | `ChatHost`: the chats and their sessions. Also `ImageStore` and `transcriptTail`. |
-| `@btkulka/claude-kit/voice` | Node | `whisperCpp()`: the host's speech to text, local and free (whisper.cpp). `voiceDir()`, `bestModel()`. |
+| `@btkulka/claude-kit/voice` | Node | `localVoice()`: the host's voice, local and free: `whisperCpp()` hears, `piper()` speaks. `voiceDir()`, `bestModel()`, `piperVoice()`. |
 | `@btkulka/claude-kit/electron/main` | Electron main | `attachIpc(host, …)` puts the host on IPC. `nativeImageTools(nativeImage)` gives thumbnails and downscaling. |
 | `@btkulka/claude-kit/electron/preload` | preload | `claudeBridge(ipcRenderer)`: the IPC as a `ClaudeTransport`, to expose to the page. |
 | `@btkulka/claude-kit/http` | Node server | `httpHandler(host)`: RPC, Server-Sent Events, images, and the element's files under `/claude`. |
@@ -68,7 +68,7 @@ Options worth knowing:
 
   None of this keeps out Ben's settings and MCP servers. For that, pass `queryOptions: () => ({ settingSources: ["project"], extraArgs: { "strict-mcp-config": null } })`, and add PreToolUse `hooks` for which commands and paths are allowed.
 - **`augment(text, chat, { context })`**: the app's own context for a message, from its words, sent to Claude ahead of them in the context tag, out of sight. Benhäus uses it for @ tags: it names the apps a message tags and tells Claude to load their context. It can be async, and it can return more than words: `{ text, label, images, files }` (a screenshot of the page, a record's file). Its images go after the person's, its files are listed as paths, and neither shows as the person's; `label` is a tag under the message ("From the app" without one; plain words alone get none). `context` is what the page sent (below). An augment that throws, or takes longer than **`augmentMs`** (5 s), is left out with a note, and the message goes. Messages sent while one waits on its augment wait behind it, so they reach Claude in order.
-- **`voice`**: speech to text for the screens' mic, and optionally a voice to read replies aloud: `{ transcribe(audio, { chat }), speak?(text, { chat }), warm?(), dispose?() }`. `whisperCpp()` is a ready one (below). Without `speak`, the screens read replies with the browser's voices. `host.end()` calls `dispose`.
+- **`voice`**: speech to text for the screens' mic, and optionally a voice to read replies aloud: `{ transcribe(audio, { chat }), speak?(text, { chat }), warm?(), dispose?() }`. `localVoice()` is a ready one (below). Without `speak`, the screens read replies with the browser's voices. `host.end()` calls `dispose`.
 - **`contextTag`** (`"app-context"`), **`fromTag`** (`"sent-from"`), **`person`** (`"The user"`), **`folderHint`**, **`file`**, **`legacyFile`**, **`env`**, **`unseenMs`**, **`idleMs`**.
 
 Methods match what the screens call: `state`, `start`, `seen`, `send`, `stop`, `newChat`, `select`, `close`, `answer`, `terminal`, `configure`, `past`, `load`, `image`. There are also `on(listener)`, plus `letIdleGo(all)`, `defaultsChanged(patch)`, `restartStopped()`, `dropSessions()`, `end()` and `dispose()`. Call `host.end()` when the app quits.
@@ -198,19 +198,23 @@ Three things, all off until the host has a `voice` that transcribes (`ChatsState
 
 On a desktop the mic and voice mode's button sit in the box, at its bottom right; on a phone, in the row under it.
 
-Speech to text, on this machine and free, with whisper.cpp:
+The voice, on this machine and free: whisper.cpp hears, Piper speaks.
 
 ```ts
-import { whisperCpp } from "@btkulka/claude-kit/voice";
-new ChatHost({ …, voice: whisperCpp({ prompt: "Benhäus, NHI, Claude Code" }) });
+import { localVoice } from "@btkulka/claude-kit/voice";
+new ChatHost({ …, voice: localVoice({ whisper: { prompt: "Benhäus, NHI, Night Drive" } }) });
 ```
 
-`npm run voice:setup` in this folder (or `node node_modules/@btkulka/claude-kit/scripts/voice-setup.mjs`) puts whisper.cpp and a model in `%LOCALAPPDATA%\claude-kit\voice` (`CLAUDE_KIT_VOICE_DIR` moves it), once per machine: the CUDA build and large-v3-turbo with an NVIDIA card, else the CPU build and small.en (`--cpu`, `--model base.en`). On a Mac, `brew install whisper-cpp`, then `--models-only`. `whisperCpp` keeps a whisper-server up while it's used (its model loaded), started as a mic opens (`warmVoice`) and stopped after `idleMs` (10 minutes) or with the host, so a clip takes a fraction of a second on a GPU. `server: false` runs whisper-cli for each clip instead. `prompt` is words to expect (names, jargon); `language` is `"en"` unless given.
+`localVoice` offers only what's set up on the machine: without Piper the screens read replies with the browser's voices, and without whisper there's no mic. `{ whisper: false }` or `{ piper: false }` leaves one out; `whisperCpp()` and `piper()` are the two on their own.
+
+`npm run voice:setup` in this folder (or `node node_modules/@btkulka/claude-kit/scripts/voice-setup.mjs`) puts both in `%LOCALAPPDATA%\claude-kit\voice` (`CLAUDE_KIT_VOICE_DIR` moves it), once per machine, keeping what's there (`--update` fetches the programs again): whisper.cpp's CUDA build and large-v3-turbo with an NVIDIA card, else its CPU build and small.en (`--cpu`, `--model base.en`); Piper's standalone build (no Python) and the en_US-lessac-medium voice (`--voice en_US-ryan-high`, any in [Piper's samples](https://rhasspy.github.io/piper-samples)). `--no-whisper` and `--no-piper` do one. On a Mac, `brew install whisper-cpp` puts whisper on the PATH. `whisperCpp` keeps a whisper-server up while it's used (its model loaded), started as a mic opens (`warmVoice`) and stopped after `idleMs` (10 minutes) or with the host, so a clip takes a fraction of a second on a GPU. `server: false` runs whisper-cli for each clip instead. `prompt` is words to expect (names, jargon: what it would otherwise spell as it sounds); `language` is `"en"` unless given.
+
+`piper` keeps one Piper up while it's used (its voice loaded), each thing to say a line of JSON on its input, and stops it after `idleMs` (10 minutes) or with the host: a few sentences take a fifth of a second on the CPU. `voice` is a voice's name in `piper-voices` or its `.onnx`; `speed` (1.1) and `pause` (0.2 s after each sentence) set its pace; `speaker` picks one of a many-speaker voice's.
 
 The screens send 16 kHz mono WAV (`speechWav`), so the host needs no ffmpeg. Over HTTP it's `POST /claude/transcribe?chat=…` with the audio as the body (`audio/*` only) and `POST /claude/speak` with `{ text, chat }`; over IPC, `claude:transcribe`, `claude:speak` and `claude:warmVoice`.
 
-Replies are read by the browser's voices (`speechSynthesis`: the system's) unless the host has a `speak`, whose audio the screens play (the page's CSP then needs `media-src blob:`). `ui.voice` picks the browser's voice by name and its speed (`{ name, rate }`); a natural one in the page's language is the default. `ui.mic: false` (the element's `mic="off"`) leaves the mic out.
+Replies are read by the host's `speak` (Piper's) when it has one, a few sentences at a time, the next made while one plays (the page's CSP then needs `media-src blob:`); else by the browser's voices (`speechSynthesis`: the system's, which on Windows are the old Microsoft David, Mark and Zira). `ui.voice` picks the browser's voice by name and its speed (`{ name, rate }`); a natural one in the page's language is the default. `ui.mic: false` (the element's `mic="off"`) leaves the mic out.
 
 ## Working on it
 
-`npm run build` runs tsc for both builds, then `scripts/assets.mjs`, which copies the CSS and bundles the element with esbuild. `npm test` runs the patch tests, the carousel's rules (`src/react/picks.test.ts`), the markdown's (`src/react/markdown.test.ts`), the speech and audio helpers (`src/speech.test.ts`) and whisperCpp's (`src/voice/voice.test.ts`), plus host, block, context, voice and HTTP tests on a fake Agent SDK. `npm run typecheck` also checks the element.
+`npm run build` runs tsc for both builds, then `scripts/assets.mjs`, which copies the CSS and bundles the element with esbuild. `npm test` runs the patch tests, the carousel's rules (`src/react/picks.test.ts`), the markdown's (`src/react/markdown.test.ts`), the speech and audio helpers (`src/speech.test.ts`) and the local voice's (`src/voice/voice.test.ts`), plus host, block, context, voice and HTTP tests on a fake Agent SDK. `npm run typecheck` also checks the element.

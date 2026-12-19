@@ -954,7 +954,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   useLayoutEffect(() => {
     const el = log.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [items.length, last, asks.length]);
+  }, [items.length, last, asks.length, voice.words]);
   // The log appearing (a tab coming into view after being hidden at no size) or shrinking (a phone's keyboard
   // rising, the panel narrowing) keeps the bottom in view too.
   useEffect(() => {
@@ -1272,6 +1272,11 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               {(verbosity === "conversational" ? items.filter((it) => it.kind === "you" || it.kind === "claude" || it.kind === "model" || (it.kind === "tool" && it.block) || (it.kind === "note" && it.error)) : items).map((it) => (
                 <Row key={it.id} item={it} plain={it.kind === "claude" ? !!ui.plainText !== flipped.has(it.id) : undefined} onFlip={it.kind === "claude" ? flip : undefined} />
               ))}
+              {talking && voice.words && (
+                <div className="ck-you is-live" aria-live="polite">
+                  {voice.words}
+                </div>
+              )}
               <Live chat={chat} log={log} pinned={pinned} />
               {asks.map((a) => (
                 <AskCard key={a.id} ask={a} />
@@ -1328,6 +1333,11 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               End
             </button>
           </div>
+        )}
+        {dictation.state !== "idle" && dictation.words && (
+          <p className="ck-livewords" aria-live="polite">
+            <span>{dictation.words}</span>
+          </p>
         )}
         {dictation.state !== "idle" && (
           <div className="ck-recbar" role="status" aria-live="polite">
