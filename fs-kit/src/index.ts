@@ -9,3 +9,4 @@ export { onDamagedFile, reportDamaged, setAside, setFsKitLogger, type DamagedFil
 export { readJsonFile, writeJsonFile, type WriteJsonOptions } from "./json.js";
 export { lineSplitter, MAX_LINE, type LineSplitter, type LineSplitterOptions } from "./lines.js";
 export { createPool, mapLimit, type MapLimitOptions, type Pool } from "./pool.js";
+export { STORED_EXTENSIONS, zipCommand, zipFolder, zippedFile, type ZipFolderOptions, type ZipFolderResult } from "./zip.js";

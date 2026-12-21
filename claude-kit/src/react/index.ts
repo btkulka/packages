@@ -41,3 +41,7 @@ export { skinProps, useSkin, type ClaudeTheme } from "./skin.js";
 export { ClaudeMark, builtIns, type Components, type MenuItem, type ButtonProps, type TooltipProps, type MenuProps, type SegmentedControlProps, type SearchFieldProps } from "./primitives.js";
 export { createClaudeStore, httpTransport, type ClaudeSnapshot, type ClaudeStore } from "../client/index.js";
 export * from "../index.js";
+
+// Shared surfaces. Keep the original names for existing consumers.
+export { ClaudeProvider as ChatProvider } from "./context.js";
+export { ClaudePanel as ChatPanel, ClaudeChat as ChatTab } from "./panel.js";

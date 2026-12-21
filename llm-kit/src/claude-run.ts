@@ -115,7 +115,44 @@ const clip = (s: string, n = 500) => (s.length > n ? `${s.slice(0, n)}…` : s);
  * `spawn`, `timeout`, `aborted`, `result` (the CLI reported a failed turn), `exit` (non-zero exit,
  * with the stderr), or `empty`.
  */
-export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
+export async function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
+  if (process.env.BENHAUS_MANAGED_AI === "1" && !o.spawn && o.tools?.length === 0 &&
+      !o.allowedTools?.length && !o.onEvent) {
+    const { selectedBenhausAi } = await import("@btkulka/benhaus-client");
+    const selected = await selectedBenhausAi();
+    if (selected?.agent === "codex") {
+      const { codexAgent } = await import("@btkulka/chatgpt-kit");
+      let answer = "";
+      const session = codexAgent({ singlePrompt: true, instructions: [o.systemPrompt, "Answer the prompt directly without tools."].filter(Boolean).join("\n") }).connect({
+        chatId: "llm-kit", cwd: o.cwd ?? process.cwd(), model: selected.model,
+        approve: async () => false,
+        emit(event) {
+          if (event.type === "delta") o.onText?.(event.text);
+          if (event.type === "message") answer = event.text;
+        },
+      });
+      const cancel = () => session.close();
+      const timer = setTimeout(cancel, o.timeoutMs ?? 120_000);
+      o.signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        o.signal?.throwIfAborted();
+        await session.ready;
+        await session.turn([{ type: "text", text: o.prompt }], selected.model, { effort: selected.effort });
+        if (!answer && !o.allowEmpty) throw new LlmError("empty", "Selected AI returned no text.");
+        return { text: answer, stdout: answer, stderr: "", exitCode: 0 };
+      } finally {
+        clearTimeout(timer);
+        o.signal?.removeEventListener("abort", cancel);
+        session.close();
+      }
+    }
+    if (selected?.agent === "claude") o = { ...o, model: selected.model };
+    else if (selected) throw new Error("Unsupported Benhäus agent.");
+  }
+  return runClaudeProcess(o);
+}
+
+function runClaudeProcess(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
   const spawnFn = o.spawn ?? (nodeSpawn as SpawnLike);
   const format = o.outputFormat ?? "text";
   return new Promise<ClaudeRunResult>((resolve, reject) => {

@@ -1,0 +1,45 @@
+{
+  "name": "@btkulka/macos-contacts",
+  "version": "0.1.0",
+  "description": "macOS Contacts, read-only, for Ben's apps: every account's Core Data store (AddressBook-v22.abcddb, the main one and each under Sources/) read through the driver the app hands in, contacts with their phones and emails, a matching key for an iMessage handle, a phone number in any format or an email, and an index that puts a name on a handle and merges the same person across accounts. Also the Full Disk Access helpers its siblings share: whether an error is macOS's privacy wall, which app needs the grant, and the System Settings address. Empty with a reason off macOS; never throws.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "macos-contacts"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/sqlite-store": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

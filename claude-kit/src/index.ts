@@ -20,7 +20,7 @@ export type {
   ChatAsk,
   ChatCommand,
   ChatJob,
-  ChatSettings,
+  ChatSettings, AgentApproval, AgentEffort,
   ChatImage,
   ChatItem,
   ChatPatch,

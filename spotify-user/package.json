@@ -1,0 +1,91 @@
+{
+  "name": "@btkulka/spotify-user",
+  "version": "0.1.0",
+  "description": "Spotify as a signed-in person, for Ben's apps: PKCE sign-in (an authorize URL and code exchange anywhere, and a loopback catcher on 127.0.0.1 for Node and Electron), refresh tokens kept in a store the app hands in (one refresh at a time, a rotated refresh token saved, invalid_grant clearing it), and the user calls on the Personal tier's paths: profile, every playlist, a playlist's items, liked songs, top tracks and artists, recently played, artists in batches of 50, track search paged by 10, creating and editing playlists, adding, removing, reordering and replacing items in batches of 100 with snapshot ids, and the /me/library saves, removals and unfollows. Built on http-kit (429 waits Retry-After, 5xx backs off), with a typed SpotifyUserError and a Benhäus credential adapter (just a client ID). The main entry is browser-safe; ./loopback is Node only.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "spotify-user"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "benhaus": {
+    "credential": {
+      "label": "Spotify (sign-in)",
+      "docs": "https://developer.spotify.com/dashboard",
+      "fields": [
+        {
+          "name": "clientId",
+          "label": "Client ID (the app's Redirect URIs need http://127.0.0.1:43117/callback)",
+          "secret": false,
+          "env": "SPOTIFY_CLIENT_ID"
+        }
+      ],
+      "test": {
+        "method": "GET",
+        "url": "https://accounts.spotify.com/authorize?client_id={clientId}&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A43117%2Fcallback&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "expect": [
+          302,
+          303
+        ],
+        "hints": [
+          {
+            "status": 400,
+            "match": "redirect",
+            "message": "Spotify knows the client ID but not the redirect: add http://127.0.0.1:43117/callback under Redirect URIs on the app's Settings page (developer.spotify.com/dashboard)."
+          },
+          {
+            "status": 400,
+            "message": "Spotify doesn't know this client ID: copy it again from the app's Settings page on developer.spotify.com/dashboard."
+          }
+        ]
+      }
+    }
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./loopback": {
+      "types": "./dist/esm/loopback.d.ts",
+      "import": "./dist/esm/loopback.js",
+      "require": "./dist/cjs/loopback.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "loopback": [
+        "./dist/esm/loopback.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0",
+    "@btkulka/spotify-client": "^0.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

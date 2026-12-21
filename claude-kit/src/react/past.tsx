@@ -70,7 +70,7 @@ export function PastChats() {
           <p className="ck-note is-error">{error}</p>
         ) : !found ? (
           [0, 1, 2, 3, 4].map((i) => (
-            <div key={i} className="ck-li ck-pastrow" role="status" aria-label="Reading Claude Code's conversations">
+            <div key={i} className="ck-li ck-pastrow" role="status" aria-label="Reading conversations">
               <span className="ck-col ck-grow" style={{ gap: 6 }}>
                 <span className="ck-skel" style={{ width: `${74 - (i % 3) * 16}%`, height: 13 }} />
                 <span className="ck-skel" style={{ width: `${34 + (i % 2) * 10}%`, height: 10 }} />
@@ -87,7 +87,7 @@ export function PastChats() {
             <button key={p.sessionId} type="button" className="ck-li ck-pastrow" title={`${p.title}\n${ui.showPath(p.folder)}`} onClick={() => pickUp(p)}>
               <span className="ck-col ck-grow">
                 <span className="ck-pasttitle">{p.title}</span>
-                <span className="ck-caption ck-ink3 ck-where">{[folderName(p.folder), p.branch && p.branch !== "HEAD" ? p.branch : "", ui.relTime(p.updated)].filter(Boolean).join(" · ")}</span>
+                <span className="ck-caption ck-ink3 ck-where">{[p.agentName, folderName(p.folder), p.branch && p.branch !== "HEAD" ? p.branch : "", ui.relTime(p.updated)].filter(Boolean).join(" · ")}</span>
               </span>
               {p.chat && <span className="ck-caption ck-ink2">Open</span>}
             </button>

@@ -16,6 +16,7 @@ import type { ClaudeStore } from "../client/index.js";
 
 /** A chat's ⋯ menu: the package's items, then whatever the app makes of them (ui.menu). */
 function panelMenu(chat: ChatState, models: ChatsState["models"], where: Where, t: ClaudeTransport, ui: ClaudeUi, limits?: ChatsState["limits"]): MenuItem[] {
+  if (chat.agent) models = [{ value: "", name: "Default" }, ...(chat.agentModels ?? [])];
   const list = models.length ? models : [{ value: "", name: "Default" }];
   const items: MenuItem[] = [
     ...(where === "panel"
@@ -26,7 +27,7 @@ function panelMenu(chat: ChatState, models: ChatsState["models"], where: Where, 
       : []),
     { id: "rename", label: "Rename chat" },
     { id: "close", label: "Close chat", icon: "close" },
-    ...(t.terminal && !ui.phone && limits?.terminal !== false ? [{ id: "terminal", label: "Continue in terminal", icon: "terminal" }] : []),
+    ...(!chat.agent && t.terminal && !ui.phone && limits?.terminal !== false ? [{ id: "terminal", label: "Continue in terminal", icon: "terminal" }] : []),
     {
       id: "model",
       label: "Model",
@@ -111,7 +112,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
   if (!list || !chat)
     return (
       <div {...skinProps(skin, "ck-root ck-panel", className)} aria-busy="true">
-        <p className="ck-thinking ck-panel__wait">Connecting to Claude…</p>
+        <p className="ck-thinking ck-panel__wait">Connecting…</p>
       </div>
     );
   const word = chatWord(chat);
@@ -124,7 +125,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
         {mark ?? <ClaudeMark size={22} />}
         {!ui.phone ? (
           <span className="ck-col ck-grow">
-            <span className="ck-headline">{past ? "Past chats" : ui.title}</span>
+            <span className="ck-headline">{past ? "Past chats" : list.limits?.agents?.find(a => a.id === (chat.agent ?? "claude"))?.name ?? ui.title}</span>
             {past ? (
               <span className="ck-caption ck-ink3 ck-where">Pick one back up where it left off</span>
             ) : (
@@ -272,7 +273,7 @@ export function ClaudeChat({ id, where = "tab", className, mark, gone }: { id?: 
           {gone ?? (
             <>
               <p className="ck-headline">This chat is closed.</p>
-              <p className="ck-callout ck-ink3">Its conversation stays in Claude Code. Past chats picks it back up.</p>
+              <p className="ck-callout ck-ink3">The conversation stays with its agent.</p>
             </>
           )}
         </div>

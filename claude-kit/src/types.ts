@@ -106,7 +106,15 @@ export interface ChatJob {
 }
 
 /** A chat: its own standing Claude Code session that the host keeps. */
+export type AgentApproval = "on-request" | "untrusted" | "never" | "auto-review";
+export type AgentEffort = "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface ChatState {
+  approvalPolicy?: AgentApproval;
+  effort?: AgentEffort;
+  /** Absent on legacy Claude chats. */
+  agent?: string;
+  agentModels?: { value: string; name: string; efforts?: AgentEffort[] }[];
   id: string;
   /** Its chip: the name it was given, or its first message's first line ("New chat" until then). */
   title: string;
@@ -138,6 +146,7 @@ export interface ChatState {
  * screen sends). Left out: everything.
  */
 export interface ChatLimits {
+  agents?: { id: string; name: string; policy: string }[];
   /** The modes a chat may be in. Left out, every one. */
   modes?: ClaudeMode[];
   /** Past chats can be listed and picked up. */
@@ -250,6 +259,7 @@ export interface ChatCommand {
 
 /** A conversation Claude Code kept on this machine: Past chats picks one back up as a chat. */
 export interface PastChat {
+  agentName?: string;
   sessionId: string;
   /** Its /rename title, Claude Code's summary of it, or its first message. */
   title: string;
@@ -262,6 +272,9 @@ export interface PastChat {
 
 /** A new chat: everything optional. `context` goes to Claude ahead of the first message without being shown; `about` names what it's about; `from`, where its first message was sent from. */
 export interface NewChatOptions {
+  agent?: string;
+  approvalPolicy?: AgentApproval;
+  effort?: AgentEffort;
   text?: string;
   model?: string;
   title?: string;
@@ -273,6 +286,9 @@ export interface NewChatOptions {
 
 /** What configure changes on one chat: only what's given. */
 export interface ChatSettings {
+  approvalPolicy?: AgentApproval;
+  effort?: AgentEffort;
+  agent?: string;
   mode?: ClaudeMode;
   model?: string;
   title?: string;

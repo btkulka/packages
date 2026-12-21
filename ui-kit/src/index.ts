@@ -44,7 +44,7 @@ export { Segmented, TileGroup, type ChoiceOption, type SegmentedProps, type Tile
 export { DateStrip, type DateStripProps } from "./date-strip.js";
 export { Disclosure, type DisclosureProps } from "./disclosure.js";
 export { useDragTo, type DragToHandle, type DragToOptions } from "./drag.js";
-export { Avatar, Banner, EmptyState, Row, Skeleton, Spinner, Tag, type Tone } from "./feedback.js";
+export { Avatar, Banner, EmptyState, ProgressBar, Row, Skeleton, Spinner, Tag, type Tone } from "./feedback.js";
 export { Field, SearchField, Select, TextArea, TextField, type SelectProps, type TextAreaProps, type TextFieldProps } from "./fields.js";
 export { cx, mergeRefs, useHotkey, useLatest, useRepeat, useResize, useWideLayout, type HotkeyOptions } from "./hooks.js";
 export { IconBadge, IconPicker, SvgIcon, type IconDef, type IconPickerProps } from "./icon.js";

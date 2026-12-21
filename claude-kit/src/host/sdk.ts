@@ -51,10 +51,11 @@ export interface SlashCommandLike {
 
 export interface QueryLike extends AsyncIterable<SdkMessage> {
   interrupt(): Promise<void>;
+  setAgentSettings?(settings: import("../types.js").ChatSettings): void;
   close(): void;
   setPermissionMode(mode: string): Promise<void>;
   setModel(model?: string): Promise<void>;
-  initializationResult(): Promise<{ models: { value: string; displayName: string }[]; commands?: SlashCommandLike[] }>;
+  initializationResult(): Promise<{ models: { value: string; displayName: string; efforts?: import("../types.js").AgentEffort[] }[]; commands?: SlashCommandLike[] }>;
   /** The slash commands the session takes, as it last said (older SDKs: absent). */
   supportedCommands?(): Promise<SlashCommandLike[]>;
   /** An MCP Apps ui:// page from a server the session connected (newer SDKs). */

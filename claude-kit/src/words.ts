@@ -71,7 +71,7 @@ export function chatsSignal(list?: ChatsState): "alert" | "working" | undefined 
 
 /** "claude-opus-5-5" → "Opus 5.5"; an alias the account lists by its own name. */
 export function modelName(chat: ChatState, models: ChatsState["models"]): string {
-  return modelIdName(chat.model, models);
+  return modelIdName(chat.model, chat.agentModels ?? models);
 }
 
 /** A model id as people say it, as modelName does for a chat's. */

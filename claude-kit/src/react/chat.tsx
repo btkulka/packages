@@ -498,9 +498,9 @@ function ContextChips({ chat, list }: { chat: string; list: ScreenContext[] }) {
         const state = chipState(chat, x);
         const [label, sub] =
           state === "going"
-            ? [`${x.label} goes with your message`, "So Claude knows what's on screen. Press to leave it out."]
+            ? [`${x.label} goes with your message`, "Share what’s on screen. Press to leave it out."]
             : state === "sent"
-              ? [`Claude has ${x.label} already`, "It went with an earlier message, as it is now. Press to send it again."]
+              ? [`Already shared ${x.label}`, "It went with an earlier message, as it is now. Press to send it again."]
               : [`${x.label} is left out`, "Press to send it with your message."];
         return (
           <Tooltip key={x.id} label={label} sub={sub}>
@@ -774,7 +774,7 @@ function Live({ chat, log, pinned }: { chat: ChatState; log: RefObject<HTMLDivEl
         </div>
       )}
       {working && !stream && !chat.asks.length && quiet && <p className="ck-thinking">{chat.status === "starting" ? "Starting…" : last?.kind === "tool" && last.state === "running" ? `${plainly(last.name, last.detail)}…` : `${chat.activity ?? "Thinking"}…`}</p>}
-      {working && !stream && !chat.asks.length && !quiet && !(last?.kind === "tool" && last.state === "running") && <p className="ck-thinking">{chat.status === "starting" ? "Starting Claude Code…" : `${chat.activity ?? "Thinking"}…`}</p>}
+      {working && !stream && !chat.asks.length && !quiet && !(last?.kind === "tool" && last.state === "running") && <p className="ck-thinking">{chat.status === "starting" ? "Starting…" : `${chat.activity ?? "Thinking"}…`}</p>}
     </>
   );
 }
@@ -789,6 +789,20 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const store = useStore();
   // What the host lets chats do (ChatLimits): only its modes are offered, and Past chats only when it lists them.
   const limits = useClaude((s) => s.chats?.limits);
+  const agent = limits?.agents?.find(a => a.id === (chat.agent ?? "claude"));
+  const name = agent?.name ?? chat.agent ?? "Claude Code";
+  const policy = chat.agent === "codex" ? (
+    <div className="ck-row" style={{ gap: 5 }}>
+      <select aria-label="Approval mode" title="Changes apply on the next turn" className="ck-chip" value={chat.approvalPolicy ?? "on-request"}
+        onChange={e => void t.configure(chat.id, { approvalPolicy: e.target.value as import("../types.js").AgentApproval }).catch(e => ui.toast(ui.errorText(e)))}>
+        <option value="on-request">Ask</option><option value="untrusted">Untrusted</option><option value="auto-review">Auto-review</option><option value="never">No escalation</option>
+      </select>
+      <select aria-label="Reasoning effort" title="Changes apply on the next turn" className="ck-chip" value={chat.effort ?? ""}
+        onChange={e => void t.configure(chat.id, { effort: e.target.value as import("../types.js").AgentEffort }).catch(e => ui.toast(ui.errorText(e)))}>
+        <option value="">Default effort</option>{(chat.agentModels?.find(m => m.value === (chat.pickedModel || chat.model))?.efforts ?? ["low", "medium", "high", "xhigh"]).map(e => <option key={e} value={e}>{e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)}</option>)}
+      </select>
+    </div>
+  ) : <span className="ck-chip" title={agent?.policy}>{name}</span>;
   const intro = useClaude((s) => s.chats?.intro);
   const modes = MODES.filter((m) => !limits?.modes || limits.modes.includes(m.value));
   // A conversational chat (the host's verbosity) shows what's said and errors, not every tool row.
@@ -1095,9 +1109,9 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
       .finally(() => setSigning(false));
   };
 
-  const hint = MODES.find((m) => m.value === mode)?.hint;
+  const hint = chat.agent ? agent?.policy : MODES.find((m) => m.value === mode)?.hint;
   const setMode = (m: ClaudeMode) => (ui.setMode ? ui.setMode(chat, m, where) : void t.configure(chat.id, { mode: m }).catch(toastError));
-  const signedOut = needsSignIn(chat.error);
+  const signedOut = !chat.agent && needsSignIn(chat.error);
   const slashOpen = slashing && (matches.length > 0 || loadingCommands || commands !== undefined);
 
   // The mic: dictation into the box, and voice mode. In the box on a desktop (the row has no room), in the row on a phone.
@@ -1136,8 +1150,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
       </Tooltip>
     )}
     {canListen && (
-      <Tooltip label={talking ? "End voice mode" : "Talk with Claude"} sub={talking ? undefined : "Hands-free: say something, hear the reply, carry on"}>
-        <button type="button" className={`ck-iconbtn ck-talk${talking ? " is-live" : ""}`} aria-label={talking ? "End voice mode" : "Talk with Claude"} aria-pressed={talking} disabled={recording} onClick={() => (talking ? voice.end() : void voice.start())}>
+      <Tooltip label={talking ? "End voice mode" : `Talk with ${name}`} sub={talking ? undefined : "Hands-free: say something, hear the reply, carry on"}>
+        <button type="button" className={`ck-iconbtn ck-talk${talking ? " is-live" : ""}`} aria-label={talking ? "End voice mode" : `Talk with ${name}`} aria-pressed={talking} disabled={recording} onClick={() => (talking ? voice.end() : void voice.start())}>
           <TalkIcon />
         </button>
       </Tooltip>
@@ -1177,7 +1191,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const sendRow = ui.phone ? (
     <div className="ck-row ck-send">
       {attachButtons}
-      <MenuButton
+      {chat.agent ? policy : <MenuButton
         className="ck-chip ck-mode"
         label={`How Claude asks: ${MODES.find((m) => m.value === mode)?.label ?? mode}`}
         above
@@ -1197,7 +1211,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
       >
         {MODES.find((m) => m.value === mode)?.label ?? mode}
         <ChevronDown />
-      </MenuButton>
+      </MenuButton>}
       <span className="ck-grow" />
       {working && !ready ? (
         <button type="button" className="ck-sendbtn is-stop" aria-label="Stop" onPointerDown={(e) => e.preventDefault()} onClick={() => void t.stop(chat.id)}>
@@ -1211,7 +1225,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     </div>
   ) : (
     <div className="ck-row ck-send">
-      <SegmentedControl label="How Claude asks" value={mode} onChange={(v) => setMode(v as ClaudeMode)} options={modes.map((m) => ({ value: m.value, label: m.label }))} />
+      {chat.agent ? policy : <SegmentedControl label="How Claude asks" value={mode} onChange={(v) => setMode(v as ClaudeMode)} options={modes.map((m) => ({ value: m.value, label: m.label }))} />}
       <span className="ck-grow" />
       {attachButtons}
       {working && !ready ? (
@@ -1257,9 +1271,14 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
             >
               {!items.length && chat.status !== "working" && (
                 <div className="ck-empty">
+                  {limits?.agents?.length && (
+                    <SegmentedControl label="Chat agent" value={chat.agent ?? "claude"}
+                      options={limits.agents.map(a => ({ value: a.id, label: a.name }))}
+                      onChange={agent => void t.configure(chat.id, { agent }).catch(toastError)} />
+                  )}
                   <p className="ck-headline">{chat.about ? `Ask about ${chat.about}.` : (ui.headline ?? "Ask anything, or ask for code.")}</p>
                   <p className="ck-callout ck-ink3">
-                    {intro ?? `Claude Code in ${ui.showPath(chat.folder)}, with your skills, CLAUDE.md files and MCP servers.`}{ui.emptyNote ? ` ${ui.emptyNote}` : ""}
+                    {chat.agent ? `${name} in ${ui.showPath(chat.folder)}.` : intro ?? `Claude Code in ${ui.showPath(chat.folder)}, with your skills, CLAUDE.md files and MCP servers.`}{ui.emptyNote ? ` ${ui.emptyNote}` : ""}
                   </p>
                   {!chat.about && where === "panel" && limits?.past !== false && (
                     <button type="button" className="ck-chip ck-pastopen" onClick={() => store.setPast(true)}>
@@ -1283,7 +1302,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               ))}
               {chat.status === "error" && (
                 <div className="ck-ask">
-                  <span className="ck-callout">{signedOut ? "Claude Code isn't signed in" : "Claude Code stopped"}</span>
+                  <span className="ck-callout">{signedOut ? "Claude Code isn't signed in" : `${name} stopped`}</span>
                   {chat.error && <span className="ck-caption ck-ink2">{chat.error}</span>}
                   {signedOut && (
                     <span className="ck-caption ck-ink3">
@@ -1392,7 +1411,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
           aria-controls={slashOpen ? "ck-slash" : tagOpen ? "ck-mention" : undefined}
           aria-activedescendant={slashOpen && matches.length ? `ck-slash-${slashAt}` : tagOpen ? `ck-mention-${tagAt}` : undefined}
           placeholder={chat.blocks?.length ? "Answer above, or type your answer…" : chat.about ? `Ask about ${chat.about}…` : (ui.placeholder ?? "Ask, or ask for code…")}
-          aria-label="Message Claude"
+          aria-label={`Message ${name}`}
           value={text}
           onChange={(e) => {
             setText(e.target.value);

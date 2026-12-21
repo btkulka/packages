@@ -1,3 +1,4 @@
+import { agentQuery, transcript, type ChatAgent } from "./agent.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -115,6 +116,8 @@ type Attached = { image: ChatImage; data: string; type: string };
 type Extra = { text?: string; label?: string; images: Attached[]; files: ChatFile[]; note?: string };
 
 export interface ChatHostOptions {
+  agents?: ChatAgent[];
+  preferredAgent?: () => Promise<({ agent: string; model?: string } & Pick<ChatSettings, "approvalPolicy" | "effort">) | undefined>;
   /** The Agent SDK, loaded by the app: `() => import("@anthropic-ai/claude-agent-sdk")`. Typed loosely so any version's module fits; the host uses the parts in sdk.ts. */
   sdk: () => Promise<unknown>;
   /** Where the host keeps its chats (claude-chats.json) and their images (chat-images/). */
@@ -224,8 +227,9 @@ const NOT_SIGNED_IN = "Not logged in · Please run /login";
 const RETRY_MS = 30 * 60_000;
 
 /** `turn`: when the turn it was on began, while one is (what resumeInterrupted picks up after a restart); `resumed`: that turn was itself one picked up so. */
-type SavedChat = { id: string; title?: string; about?: string; context?: string; sessionId?: string; folder: string; model?: string; mode?: ClaudeMode; turn?: string; resumed?: boolean };
-type Saved = { current?: string; chats: SavedChat[]; picked?: { model?: string; mode?: ClaudeMode } };
+type SavedChat = { approvalPolicy?: ChatSettings["approvalPolicy"]; effort?: ChatSettings["effort"]; agent?: string; id: string; title?: string; about?: string; context?: string; sessionId?: string; folder: string; model?: string; mode?: ClaudeMode; turn?: string; resumed?: boolean };
+type AgentRecord = { approvalPolicy?: ChatSettings["approvalPolicy"]; effort?: ChatSettings["effort"]; agent: string; id: string; folder: string; title: string; model: string; updated: string };
+type Saved = { history?: Record<string, AgentRecord>; current?: string; chats: SavedChat[]; picked?: { model?: string; mode?: ClaudeMode } };
 type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 /** The person's messages, as the async iterable query() reads its prompts from. */
@@ -233,6 +237,8 @@ class Inbox implements AsyncIterable<SdkUserMessage> {
   private queued: SdkUserMessage[] = [];
   private waiting?: (r: IteratorResult<SdkUserMessage>) => void;
   private closed = false;
+
+  pending() { return this.queued.length; }
 
   push(content: Said) {
     const m: SdkUserMessage = { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
@@ -308,6 +314,7 @@ type Chat = {
   starting?: Promise<void>;
   /** Bumped whenever the session is let go, so a start still on its way gives up. */
   gen: number;
+  preferenceResolved?: boolean;
   /** Messages sent before the session was up; they go in once it is. */
   early: Said[];
   /** The last message that went to Claude, as sent. */
@@ -362,6 +369,7 @@ export class ChatHost {
   private models: ChatsState["models"] = [];
   /** The commands Claude Code says only a terminal can use (its init message): left out of the / menu. */
   private terminalOnly = new Set<string>();
+  private history = new Map<string, AgentRecord>();
   private picked: Saved["picked"] = {};
   private readonly listeners = new Set<(e: ClaudeEvent) => void>();
   /** The chats the screens have had whole: a list change sends only the others. */
@@ -383,6 +391,7 @@ export class ChatHost {
     this.from = fromWrapper(opts.fromTag ?? "sent-from");
     this.rows = rowMaker((s) => this.images.keepBlock(s), this.context.strip, this.from.read, this.context.read);
     const saved = this.readSaved();
+    this.history = new Map(Object.entries(saved.history ?? {}));
     this.picked = saved.picked ?? {};
     const d = this.defaults();
     // A chat saved before chats had their own model ran on the default one.
@@ -436,7 +445,15 @@ export class ChatHost {
   private fitMode = (mode: ClaudeMode): ClaudeMode => (this.allows(mode) ? mode : this.opts.modes![0]);
 
   /** What the screens may offer. */
-  private limits = (): ChatLimits => ({ modes: this.opts.modes?.length ? [...this.opts.modes] : undefined, past: this.opts.pastChats !== "none", terminal: this.opts.terminal !== false });
+  private limits = (): ChatLimits => ({
+    ...(this.opts.agents?.length ? { agents: [
+      { id: "claude", name: "Claude Code", policy: "" },
+      ...this.opts.agents.map(({ id, name, policy }) => ({ id, name, policy })),
+    ] } : {}),
+    modes: this.opts.modes?.length ? [...this.opts.modes] : undefined,
+    past: this.opts.pastChats !== "none",
+    terminal: this.opts.terminal !== false,
+  });
 
   /** What the voice can do, for the screens; nothing without one. */
   private voiceCan = (): ChatVoice | undefined => {
@@ -484,11 +501,19 @@ export class ChatHost {
   private save() {
     const list: SavedChat[] = [...this.chats.values()].map((c) => {
       const turn = c.turnSince ?? c.cutOff;
-      return { id: c.id, title: c.title, about: c.state.about, context: c.context, sessionId: c.state.sessionId, folder: c.state.folder, model: c.state.pickedModel, mode: c.state.mode, ...(turn ? { turn: new Date(turn).toISOString(), ...(c.turnResumed ? { resumed: true } : {}) } : {}) };
+      const { agent, sessionId, folder, pickedModel } = c.state;
+      if (agent && sessionId && c.title && (turn || c.state.items.length) && this.opts.pastChats !== "none") {
+        const key = agent + ":" + sessionId;
+        const old = this.history.get(key);
+        if (!old || old.title !== c.title || old.model !== pickedModel || old.approvalPolicy !== c.state.approvalPolicy || old.effort !== c.state.effort || turn) {
+          this.history.set(key, { agent, id: sessionId, title: c.title, folder, model: pickedModel, approvalPolicy: c.state.approvalPolicy, effort: c.state.effort, updated: new Date().toISOString() });
+        }
+      }
+      return { id: c.id, agent: c.state.agent, approvalPolicy: c.state.approvalPolicy, effort: c.state.effort, title: c.title, about: c.state.about, context: c.context, sessionId: agent && !c.state.items.length && !turn && c.loaded && !this.history.has(agent + ":" + sessionId) ? undefined : sessionId, folder, model: pickedModel, mode: c.state.mode, ...(turn ? { turn: new Date(turn).toISOString(), ...(c.turnResumed ? { resumed: true } : {}) } : {}) };
     });
     try {
       mkdirSync(this.opts.dataDir, { recursive: true });
-      writeFileSync(this.file, JSON.stringify({ current: this.current, chats: list, picked: this.picked } satisfies Saved, null, 2), "utf8");
+      writeFileSync(this.file, JSON.stringify({ history: this.history.size ? Object.fromEntries(this.history) : undefined, current: this.current, chats: list, picked: this.picked } satisfies Saved, null, 2), "utf8");
     } catch {
       // Kept in memory; saved with the next change.
     }
@@ -569,7 +594,7 @@ export class ChatHost {
     return {
       id: o.id,
       title: o.title,
-      state: { status: "off", about: o.about, folder: o.folder, sessionId: o.sessionId, pickedModel: o.model, model: o.model || undefined, mode: o.mode, items: [] },
+      state: { ...(o.agent ? { agent: o.agent, approvalPolicy: o.approvalPolicy, effort: o.effort } : {}), status: "off", about: o.about, folder: o.folder, sessionId: o.sessionId, pickedModel: o.model, model: o.model || undefined, mode: o.mode, items: [] },
       asks: new Map(),
       blocks: new Map(),
       gen: 0,
@@ -592,9 +617,12 @@ export class ChatHost {
   }
 
   /** A new chat at the end of the chips, in the default folder, mode and model unless given one. It's the one shown. */
-  private addChat(o: { model?: string; title?: string; about?: string; folder?: string } = {}): Chat {
+  private addChat(o: { agent?: string; approvalPolicy?: ChatSettings["approvalPolicy"]; effort?: ChatSettings["effort"]; model?: string; title?: string; about?: string; folder?: string } = {}): Chat {
     const d = this.defaults();
-    const c = this.makeChat({ id: this.nextId(), title: o.title, about: o.about, folder: this.opts.lockFolder ? d.folder : (o.folder ?? d.folder), model: o.model ?? d.model, mode: d.mode });
+    const agent = o.agent === "claude" ? undefined : o.agent;
+    if (agent && !this.opts.agents?.some(a => a.id === agent)) throw new Error("Unknown chat agent.");
+    const c = this.makeChat({ id: this.nextId(), agent, approvalPolicy: o.approvalPolicy, effort: o.effort, title: o.title, about: o.about, folder: this.opts.lockFolder ? d.folder : (o.folder ?? d.folder), model: o.model ?? (agent ? "" : d.model), mode: agent ? "default" : d.mode });
+    c.preferenceResolved = o.agent !== undefined || o.model !== undefined;
     this.chats.set(c.id, c);
     this.current = c.id;
     return c;
@@ -649,7 +677,10 @@ export class ChatHost {
     const sessionId = c.state.sessionId;
     if (c.loaded || !sessionId) return Promise.resolve();
     if (!c.loading) {
-      const p: Promise<void> = transcriptTail(sessionId, c.state.folder, TAIL_ENTRIES)
+      const agent = this.opts.agents?.find(a => a.id === c.state.agent);
+      const p: Promise<void> = (c.state.agent
+        ? agent ? agent.history(sessionId).then(transcript) : Promise.resolve([])
+        : transcriptTail(sessionId, c.state.folder, TAIL_ENTRIES))
         .then((history) => {
           if (c.state.sessionId !== sessionId || !this.chats.has(c.id)) return;
           c.loaded = true;
@@ -750,7 +781,7 @@ export class ChatHost {
         else if (m.is_error) this.note(c, m.result || "Claude Code hit an error.", true);
         else if (!queued) {
           const last = [...c.state.items].reverse().find((i) => i.kind === "claude");
-          this.notify(c, { kind: "info", title: "Claude replied", detail: last?.kind === "claude" ? last.text.slice(0, 160) : undefined });
+          this.notify(c, { kind: "info", title: c.state.agent ? "Your agent replied" : "Claude replied", detail: last?.kind === "claude" ? last.text.slice(0, 160) : undefined });
         }
         return;
       }
@@ -919,6 +950,21 @@ export class ChatHost {
 
   private async open(c: Chat, fresh = false) {
     const g = c.gen;
+    if (this.opts.preferredAgent && !c.state.sessionId && !c.preferenceResolved) {
+      try {
+        const picked = await this.opts.preferredAgent();
+        if (g !== c.gen) return;
+        if (picked) {
+          const agent = picked.agent === "claude" ? undefined : picked.agent;
+          if (agent && !this.opts.agents?.some(a => a.id === agent)) throw new Error("Selected agent is unavailable in this app.");
+          this.set(c, { agent, approvalPolicy: picked.approvalPolicy, effort: picked.effort, pickedModel: picked.model || "", model: picked.model, ...(agent ? { mode: "default" as const } : {}) });
+        }
+        c.preferenceResolved = true;
+      } catch (e) {
+        if (g === c.gen) this.set(c, { status: "error", error: String((e as Error).message) });
+        return;
+      }
+    }
     const { folder } = c.state;
     const resume = fresh ? undefined : c.state.sessionId;
     if (!existsSync(folder)) {
@@ -927,9 +973,14 @@ export class ChatHost {
     }
     this.set(c, { status: "starting", sessionId: resume, error: undefined, activity: undefined });
     c.stderr = [];
-    let sdk: AgentSdk;
+    const agent = this.opts.agents?.find(a => a.id === c.state.agent);
+    if (c.state.agent && !agent) {
+      this.set(c, { status: "error", error: "This chat’s agent is unavailable." });
+      return;
+    }
+    let sdk: AgentSdk | undefined;
     try {
-      sdk = (await this.opts.sdk()) as AgentSdk;
+      if (!agent) sdk = (await this.opts.sdk()) as AgentSdk;
     } catch (e) {
       this.set(c, { status: "error", error: `Claude Code didn't load: ${(e as Error).message}` });
       return;
@@ -944,15 +995,33 @@ export class ChatHost {
     }
     if (g !== c.gen) return;
     const inbox = new Inbox();
-    const extra = this.opts.queryOptions?.({ id: c.id, folder }) ?? {};
+    const extra = agent ? {} : this.opts.queryOptions?.({ id: c.id, folder }) ?? {};
     const mcp = this.opts.mcpServers !== undefined ? val(this.opts.mcpServers) : undefined;
-    const blocks = await this.blockServer(c, sdk);
+    const blocks = sdk ? await this.blockServer(c, sdk) : undefined;
     if (g !== c.gen) return;
     const servers = { ...((extra.mcpServers as Record<string, unknown> | undefined) ?? {}), ...(mcp ?? {}), ...(blocks ? { [BLOCK_SERVER]: blocks } : {}) };
     const append = this.systemAppend();
     let q: QueryLike;
     try {
-      q = sdk.query({
+      q = agent ? agentQuery(agent, {
+        chatId: c.id, cwd: folder, resume, model: c.state.pickedModel || undefined, settings: { approvalPolicy: c.state.approvalPolicy, effort: c.state.effort },
+        approve: async (title, details, signal) => {
+          if (signal.aborted || c.gen !== g) return false;
+          const answer = await this.canUseTool(c)(agent.name, details, {
+            signal, title, toolUseID: this.nextId(), suppressAlwaysAllowRule: true,
+          });
+          return answer.behavior === "allow";
+        },
+        emit: event => {
+          if (c.gen !== g || c.session?.q !== q) return;
+          if (event.type === "activity") this.set(c, { activity: event.text });
+          if (event.type === "delta") this.setStream(c, c.stream + event.text);
+          if (event.type === "message") {
+            this.setStream(c, "", true);
+            this.push(c, { kind: "claude", id: event.id, text: event.text });
+          }
+        },
+      }, inbox) : sdk!.query({
         prompt: inbox,
         options: {
           ...extra,
@@ -974,7 +1043,7 @@ export class ChatHost {
         },
       });
     } catch (e) {
-      this.set(c, { status: "error", error: `Claude Code didn't start: ${(e as Error).message}` });
+      this.set(c, { status: "error", error: `${agent?.name ?? "Claude Code"} didn't start: ${(e as Error).message}` });
       return;
     }
     c.session = { q, inbox };
@@ -987,7 +1056,9 @@ export class ChatHost {
       .initializationResult()
       .then((r) => {
         if (c.session?.q === q && !c.commands && r.commands) c.commands = r.commands;
-        const next = r.models.map((m) => ({ value: m.value, name: m.displayName }));
+        const next = r.models.map((m) => ({ value: m.value, name: m.displayName, ...(m.efforts && { efforts: m.efforts }) }));
+        if (c.session?.q !== q) return;
+        if (agent) return this.set(c, { agentModels: next });
         if (JSON.stringify(next) === JSON.stringify(this.models)) return;
         this.models = next;
         this.emitList();
@@ -1002,6 +1073,7 @@ export class ChatHost {
     let error: string | undefined;
     try {
       for await (const m of q) {
+        if (c.session?.q !== q) return;
         if (m.type === "system" && m.subtype === "init") answered = true;
         this.take(c, m);
       }
@@ -1010,10 +1082,15 @@ export class ChatHost {
     }
     if (c.session?.q !== q) return; // closed on purpose: closed, idle, a terminal, quitting
     c.session = undefined;
+    if (c.state.agent) {
+      c.turnSince = undefined;
+      c.stopping = false;
+      this.save();
+    }
     this.settleAsks(c, "The session ended.");
     this.settleBlocks(c, "The session ended.");
     this.setStream(c, "", true);
-    if (resumed && !answered) {
+    if (resumed && !answered && !c.state.agent) {
       // The saved conversation couldn't be picked up (its transcript is gone): start a new one with what was sent.
       this.set(c, { sessionId: undefined });
       this.save();
@@ -1023,7 +1100,7 @@ export class ChatHost {
     }
     const why = error ?? (c.authFailed ? NOT_SIGNED_IN : undefined) ?? c.stderr.at(-1) ?? "Claude Code stopped.";
     // Stopped for want of a login: what was sent goes again once Claude Code is in (restartStopped).
-    if ((c.authFailed || needsSignIn(why)) && c.lastSent) c.retry = { said: c.lastSent, at: Date.now() };
+    if (!c.state.agent && (c.authFailed || needsSignIn(why)) && c.lastSent) c.retry = { said: c.lastSent, at: Date.now() };
     c.authFailed = false;
     this.set(c, { status: "error", activity: undefined, jobs: undefined, error: why });
   }
@@ -1304,6 +1381,7 @@ export class ChatHost {
     if (!this.chats.has(c.id)) throw new Error("That chat was closed.");
     // /login and /logout are the app's sign-in (Claude Code's own need a terminal).
     const account = !images.length && !files.length ? /^\/(login|logout)$/i.exec(t)?.[1]?.toLowerCase() : undefined;
+    if (account && c.state.agent) throw new Error("Use the agent’s own sign-in on this computer.");
     if (account === "login" && this.opts.signIn) return this.account(c, t, from, "login", this.opts.signIn);
     if (account === "logout" && this.opts.signOut) return this.account(c, t, from, "logout", this.opts.signOut);
     // A block waiting: words alone answer it (the turn is waiting on it, so a message would only queue behind it); with images or files, it ends and the message goes.
@@ -1437,23 +1515,29 @@ export class ChatHost {
     const sdk = (await this.opts.sdk()) as AgentSdk;
     const words = (o.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     const open = new Map<string, string>();
-    for (const c of this.chats.values()) if (c.state.sessionId) open.set(c.state.sessionId, c.id);
+    for (const c of this.chats.values()) if (!c.state.agent && c.state.sessionId) open.set(c.state.sessionId, c.id);
     const dir = o.folder ?? (this.opts.pastChats === "all" ? undefined : this.defaults().folder);
     const found = (await sdk.listSessions(dir ? { dir } : undefined)).filter(
       (s) => s.cwd && words.every((w) => `${s.customTitle ?? ""} ${s.summary ?? ""} ${s.firstPrompt ?? ""} ${s.cwd}`.toLowerCase().includes(w)),
     );
     const from = Math.max(0, o.offset ?? 0);
-    return {
-      total: found.length,
-      chats: found.slice(from, from + (o.limit ?? 50)).map((s) => ({
+    const chats: PastChat[] = found.map((s) => ({
         sessionId: s.sessionId,
         title: firstLine(this.pastTitle(s), 200) || "Untitled",
         folder: s.cwd!,
         updated: new Date(s.lastModified).toISOString(),
         branch: s.gitBranch,
         chat: open.get(s.sessionId),
-      })),
-    };
+      }));
+    for (const [sessionId, row] of this.history) {
+      const agent = this.opts.agents?.find(a => a.id === row.agent);
+      if (!agent || (dir && row.folder !== dir)) continue;
+      if (!words.every(w => [row.title, row.folder, agent.name].join(" ").toLowerCase().includes(w))) continue;
+      const chat = [...this.chats.values()].find(c => c.state.agent === row.agent && c.state.sessionId === row.id);
+      chats.push({ sessionId, agentName: agent.name, title: row.title, folder: row.folder, updated: row.updated, chat: chat?.id });
+    }
+    if (this.history.size) chats.sort((a, b) => b.updated.localeCompare(a.updated));
+    return { total: chats.length, chats: chats.slice(from, from + (o.limit ?? 50)) };
   }
 
   /**
@@ -1463,17 +1547,19 @@ export class ChatHost {
    */
   async load(sessionId: string): Promise<ChatsState> {
     if (this.opts.pastChats === "none") throw new Error("Past chats aren't open here.");
-    const opened = () => [...this.chats.values()].find((c) => c.state.sessionId === sessionId);
+    const record = this.history.get(sessionId);
+    if (record && !this.opts.agents?.some(a => a.id === record.agent)) throw new Error("This chat’s agent is unavailable.");
+    const opened = () => [...this.chats.values()].find(c => c.state.agent === record?.agent && c.state.sessionId === (record?.id ?? sessionId));
     if (opened()) return this.select(opened()!.id);
-    const sdk = (await this.opts.sdk()) as AgentSdk;
-    const info = await sdk.getSessionInfo(sessionId);
+    const info = record ? { sessionId: record.id, cwd: record.folder, customTitle: record.title }
+      : await ((await this.opts.sdk()) as AgentSdk).getSessionInfo(sessionId);
     if (!info?.cwd) throw new Error(`No conversation ${sessionId}.`);
     if (!existsSync(info.cwd)) throw new Error(`${info.cwd} isn't there any more, so that conversation can't pick back up.`);
     // Opened meanwhile, by a second click.
     if (opened()) return this.select(opened()!.id);
     for (const x of this.spares()) this.drop(x);
     const d = this.defaults();
-    const c = this.makeChat({ id: this.nextId(), sessionId, folder: info.cwd, model: d.model, mode: d.mode });
+    const c = this.makeChat({ id: this.nextId(), agent: record?.agent, approvalPolicy: record?.approvalPolicy, effort: record?.effort, sessionId: info.sessionId, folder: info.cwd, model: record?.model ?? d.model, mode: record ? "default" : d.mode });
     this.titleFrom(c, this.pastTitle(info));
     this.chats.set(c.id, c);
     this.current = c.id;
@@ -1557,6 +1643,7 @@ export class ChatHost {
   terminal(ref?: string): { folder: string; command: string } {
     if (this.opts.terminal === false) throw new Error("Continue in terminal isn't open here.");
     const c = this.find(ref);
+    if (c.state.agent) throw new Error("Terminal handoff is only available for Claude Code.");
     const { folder, sessionId, pickedModel } = c.state;
     const command = `${sessionId ? `claude --resume ${sessionId}` : "claude"}${pickedModel ? ` --model ${pickedModel}` : ""}`;
     if (c.session) {
@@ -1591,13 +1678,36 @@ export class ChatHost {
   configure(ref: string | undefined, o: ChatSettings): ChatState {
     if (o.mode && !this.allows(o.mode)) throw new Error(`Chats here can't be put in ${o.mode} mode.`);
     const c = this.find(ref);
+    if (o.agent !== undefined || o.model !== undefined) c.preferenceResolved = true;
+    if (o.agent !== undefined && o.agent !== (c.state.agent ?? "claude")) {
+      if (!this.opts.agents?.some(a => a.id === o.agent) && o.agent !== "claude") throw new Error("Unknown chat agent.");
+      if ((c.state.sessionId && this.history.has(c.state.agent + ":" + c.state.sessionId)) || c.state.items.length || c.early.length || c.queue || c.state.status === "working" || !c.loaded)
+        throw new Error("Start a new chat to change agents.");
+      if (o.mode || o.model !== undefined) throw new Error("Choose the agent before configuring it.");
+      this.closeSession(c);
+      const agent = o.agent === "claude" ? undefined : o.agent;
+      const defaults = this.defaults();
+      const pickedModel = agent ? "" : defaults.model;
+      this.set(c, { agent, agentModels: undefined, status: "off", sessionId: undefined, error: undefined,
+        pickedModel, model: pickedModel || undefined, mode: agent ? "default" : defaults.mode });
+    }
+    if (o.approvalPolicy !== undefined || o.effort !== undefined) {
+      if (c.state.agent !== "codex") throw new Error("These settings are for Codex chats.");
+      if (o.approvalPolicy !== undefined && !["on-request", "untrusted", "never", "auto-review"].includes(o.approvalPolicy)) throw new Error("Unknown approval policy.");
+      if (o.effort !== undefined && !["", "minimal", "low", "medium", "high", "xhigh", "max"].includes(o.effort)) throw new Error("Unknown reasoning effort.");
+      const patch = { ...(o.approvalPolicy !== undefined && { approvalPolicy: o.approvalPolicy }), ...(o.effort !== undefined && { effort: o.effort }) };
+      this.set(c, patch);
+      c.session?.q.setAgentSettings?.(patch);
+    }
+    if (c.state.agent && o.mode) throw new Error("This agent controls its own permissions.");
+    if (c.state.agent && o.model && !c.state.agentModels?.some(m => m.value === o.model)) throw new Error("Unknown agent model.");
     if (o.mode) {
       this.setMode(c, o.mode);
       this.picked = { ...this.picked, mode: o.mode };
     }
     if (o.model !== undefined) {
       this.setModel(c, o.model);
-      this.picked = { ...this.picked, model: o.model };
+      if (!c.state.agent) this.picked = { ...this.picked, model: o.model };
     }
     if (o.title !== undefined) {
       c.title = firstLine(o.title, 60) || undefined;
@@ -1611,6 +1721,7 @@ export class ChatHost {
   /** The slash commands a chat's session takes, for the box's / menu. Its session starts if it isn't up (typing starts it anyway). */
   async commands(ref?: string): Promise<ChatCommand[]> {
     const c = this.find(ref);
+    if (c.state.agent) return [];
     // A chat stopped for want of a login stays stopped (and showing Sign in) while /login is typed.
     const signedOut = c.state.status === "error" && needsSignIn(c.state.error);
     if (!signedOut) await this.startChat(c);
@@ -1630,8 +1741,8 @@ export class ChatHost {
   /** The app's defaults changed (its settings): mode and model apply to the chat shown too; a new folder is for new chats, or the shown one if nothing's been said in it. */
   defaultsChanged(patch: { mode?: ClaudeMode; model?: string; folder?: string }) {
     const c = this.shown();
-    if (patch.mode && this.allows(patch.mode)) this.setMode(c, patch.mode);
-    if (patch.model !== undefined) this.setModel(c, patch.model);
+    if (!c.state.agent && patch.mode && this.allows(patch.mode)) this.setMode(c, patch.mode);
+    if (!c.state.agent && patch.model !== undefined) this.setModel(c, patch.model);
     if (patch.folder && patch.folder !== c.state.folder) {
       if (!this.blank(c)) this.note(c, `New chats work in ${patch.folder}.`);
       else {
@@ -1703,6 +1814,7 @@ export class ChatHost {
   restartStopped() {
     const now = Date.now();
     for (const c of this.chats.values()) {
+      if (c.state.agent) continue;
       const again = c.retry && now - c.retry.at < RETRY_MS ? c.retry.said : undefined;
       c.retry = undefined;
       if (c.state.status === "working" || c.state.status === "starting" || c.asks.size || c.blocks.size || c.state.jobs?.some((j) => !j.ended)) continue;
@@ -1775,7 +1887,7 @@ export class ChatHost {
   /** Claude Code signed out: every session goes, so a chat's next turn starts a fresh one with whatever sign-in there is then. */
   dropSessions() {
     for (const c of this.chats.values())
-      if (c.session) {
+      if (!c.state.agent && c.session) {
         this.closeSession(c);
         this.set(c, { status: "off" });
       }

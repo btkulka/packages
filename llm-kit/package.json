@@ -47,7 +47,9 @@
   },
   "dependencies": {
     "@btkulka/http-kit": "^0.1.0",
-    "@btkulka/proc-kit": "^0.1.0"
+    "@btkulka/proc-kit": "^0.1.0",
+    "@btkulka/benhaus-client": "^0.1.0",
+    "@btkulka/chatgpt-kit": "^0.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

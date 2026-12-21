@@ -15,6 +15,35 @@ export function Spinner({ size = 16, label, className }: { size?: number; label?
   );
 }
 
+/**
+ * A bar that fills as work goes: `value` from 0 to 1, or left out (null) while how far isn't known, when a
+ * band sweeps along it. `label` sits above it on the left, `detail` on the right ("12,345 of 33,325 · 2 min left").
+ */
+export function ProgressBar({ value, tone = "accent", label, detail, className }: { value?: number | null; tone?: Tone; label?: ReactNode; detail?: ReactNode; className?: string }) {
+  const known = typeof value === "number" && Number.isFinite(value);
+  const pct = known ? Math.min(100, Math.max(0, value * 100)) : 0;
+  return (
+    <div className={cx("ui-progress", `ui-tone-${tone}`, !known && "ui-progress--sweep", className)}>
+      {(label || detail) && (
+        <div className="ui-progress__text">
+          {label && <span className="ui-progress__label">{label}</span>}
+          {detail && <span className="ui-progress__detail">{detail}</span>}
+        </div>
+      )}
+      <div
+        className="ui-progress__track"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={known ? Math.round(pct) : undefined}
+        aria-label={typeof label === "string" ? label : "Progress"}
+      >
+        <div className="ui-progress__fill" style={known ? { width: `${pct}%` } : undefined} />
+      </div>
+    </div>
+  );
+}
+
 /** Warm placeholder rows that hold a list's place while it loads. */
 export function Skeleton({ rows = 4, className, label = "Loading" }: { rows?: number; className?: string; label?: string }) {
   return (

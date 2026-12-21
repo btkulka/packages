@@ -1,0 +1,47 @@
+{
+  "name": "@btkulka/imessage-kit",
+  "version": "0.1.0",
+  "description": "iMessage for Ben's apps, in three parts. Reading Messages' database (chat.db) through the driver the app hands in: conversations with a person's iMessage and SMS chats merged, messages a page at a time with attachments, tapbacks, replies, edits and group events, the text decoded from attributedBody, per-handle stats and attachment files. Running the imessage-exporter command-line tool (find it, its arguments as a pure function, a run with progress lines, and a slice of chat.db that exports exactly one conversation). Turning its TXT transcripts into CSV and JSON. macOS only at run time; builds anywhere. The Full Disk Access helpers come from macos-contacts.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "imessage-kit"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/macos-contacts": "^0.1.0",
+    "@btkulka/proc-kit": "^0.1.0",
+    "@btkulka/sqlite-store": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

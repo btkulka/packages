@@ -1,7 +1,7 @@
 {
   "name": "@btkulka/fs-kit",
   "version": "0.1.0",
-  "description": "Files that survive a crash, for Ben's Node apps: atomic text, bytes and JSON writes (a temp file beside the target, fsync, a rename retried while Windows says EPERM or EBUSY), small files cached by mtime, size and inode, JSON reads that move a damaged file aside and report it instead of reading it as empty, a log line splitter for process output (half lines, progress-bar returns, long lines capped), and mapLimit and createPool for bounded concurrency. No runtime dependencies.",
+  "description": "Files that survive a crash, for Ben's Node apps: atomic text, bytes and JSON writes (a temp file beside the target, fsync, a rename retried while Windows says EPERM or EBUSY), small files cached by mtime, size and inode, JSON reads that move a damaged file aside and report it instead of reading it as empty, a log line splitter for process output (half lines, progress-bar returns, long lines capped), mapLimit and createPool for bounded concurrency, and zipFolder (a folder into a .zip with the system's zip, counting files as they go in). No runtime dependencies.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/btkulka/packages.git",

@@ -101,7 +101,7 @@ The app's own classes (Tailwind, CSS modules) can read the same tokens (`var(--u
 | `DataTable` | a table to look through and sort: sticky header and first column, rows that open and have a menu, the arrow keys; given more, several sorts, fixed widths that resize, columns that drag, groups that fold, ticks, a totals footer and rows that move by a grip |
 | `DataBrowser` | a whole data browser over a `DataTable`: search, a typed filter builder, facet chips, multi-sort, columns shown, hidden, resized and dragged, grouping with totals, saved views, selection with Copy, and rows that open and move (below) |
 | `Disclosure` | opens by height, folds away |
-| `Spinner`, `Skeleton`, `Banner`, `Tag`, `EmptyState`, `Avatar`, `Row` | the small things, all toned (neutral, accent, good, warn, danger) |
+| `Spinner`, `ProgressBar`, `Skeleton`, `Banner`, `Tag`, `EmptyState`, `Avatar`, `Row` | the small things, all toned (neutral, accent, good, warn, danger). `ProgressBar` takes `value` 0–1, or none for a band that sweeps while how far isn't known, with a `label` and a `detail` above it |
 | `SvgIcon`, `IconBadge`, `IconPicker` | icons as data (`IconDef`: SVG for a 24px box), a tinted badge, and a searchable, grouped picker sheet with "automatic" first |
 | `useKeyboardAware`, `useHotkey`, `useRepeat`, `useLatest`, `useResize`, `cx`, `mergeRefs` | the plumbing: `ui-keyboard-open` on the body while a phone's keyboard is up; page shortcuts ("/" to search) that stay quiet while typing or under a sheet; press-and-hold |
 | `motion`, `fold`, `unfold`, `haptic`, `reducedMotion`, `EASE` | Web Animations that respect reduced motion; a light vibration where the device has one |

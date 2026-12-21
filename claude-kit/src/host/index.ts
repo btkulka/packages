@@ -11,3 +11,4 @@ export { openTerminal } from "./terminal.js";
 export { contextWrapper, contextImagesLine, detailOf, firstLine, labelled, rowMaker, MAX_ITEMS } from "./items.js";
 export type { AgentSdk, QueryLike, SdkMessage } from "./sdk.js";
 export * from "../index.js";
+export type { ChatAgent, AgentSession, AgentOptions, AgentEvent, AgentMessage, AgentPart } from "./agent.js";
