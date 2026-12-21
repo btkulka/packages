@@ -64,7 +64,7 @@ export function createWatchers(lib: Library, onChange: () => void, log: (...a: u
   return {
     /** Starts, restarts and stops watchers to match the library's watch list. Returns watches that just started (to scan). */
     sync(): WatchInfo[] {
-      const want = lib.listWatches().filter((w) => w.enabled);
+      const want = lib.watchedFolders().filter((w) => w.enabled);
       for (const [id, l] of live) {
         const w = want.find((x) => x.id === id);
         if (!w || w.folder !== l.folder || w.recursive !== l.recursive || !existsSync(w.folder)) {

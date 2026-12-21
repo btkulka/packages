@@ -1,21 +1,27 @@
 import {
+  AnimationMixer,
   Box3,
   Color,
   DirectionalLight,
   Group,
   HemisphereLight,
+  LoopRepeat,
   MeshBasicMaterial,
   NeutralToneMapping,
   PerspectiveCamera,
   PMREMGenerator,
+  Quaternion,
   Scene,
   Sphere,
   SRGBColorSpace,
   Vector2,
   Vector3,
   WebGLRenderer,
+  type AnimationAction,
   type Material,
   type Mesh,
+  type Object3D,
+  type SkinnedMesh,
   type Texture,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -26,7 +32,9 @@ import { loadModel, type LoadedModel, type ModelSource, type ModelStats } from "
 // double-click goes back to the three-quarter view. Lit is the model's own materials under a soft room
 // light and a key light that follows the camera, so the side you look at is always lit; unlit is its base
 // colour alone (texture, vertex colours or flat colour), the way the concept art reads; wireframe shows
-// the triangles. It draws only when something moves, so a page of them idles at nothing.
+// the triangles. A model that brings animation clips (a rigged .glb) can play one, looping, at a speed;
+// it opens in its rest pose, as it would without them. It draws only when something moves, so a page of
+// them idles at nothing.
 
 export type Shading = "lit" | "unlit";
 
@@ -41,6 +49,13 @@ export interface ViewerOptions {
   controls?: boolean;
   /** Offscreen (no container): the canvas's size in pixels. */
   size?: { width: number; height: number };
+}
+
+/** Which clip is on and how: clip is its index in stats.animations, -1 for the rest pose. */
+export interface AnimationState {
+  clip: number;
+  playing: boolean;
+  speed: number;
 }
 
 export interface SnapshotOptions {
@@ -101,6 +116,11 @@ export class ModelViewer {
   private own = false;
   private loadSeq = 0;
   private gone = false;
+  private mixer?: AnimationMixer;
+  private action?: AnimationAction;
+  /** Every node's own transform (and morph weights) as loaded, to go back to when a clip stops. */
+  private rest: { o: Object3D; p: Vector3; q: Quaternion; s: Vector3; w?: number[] }[] = [];
+  private anim: AnimationState = { clip: -1, playing: false, speed: 1 };
 
   /** A viewer filling `container` (it adds its canvas), or offscreen with `container` null and `o.size`. */
   constructor(container: HTMLElement | null, o: ViewerOptions = {}) {
@@ -172,6 +192,7 @@ export class ModelViewer {
     this.clear();
     this.model = m;
     this.pivot.add(m.root);
+    if (m.animations.length) this.rig(m);
     this.look();
     this.resetView();
     return m.stats;
@@ -180,6 +201,7 @@ export class ModelViewer {
   /** Takes the model away. */
   clear() {
     if (!this.model) return;
+    this.unrig();
     this.pivot.remove(this.model.root);
     this.drop(this.model);
     this.model = undefined;
@@ -222,6 +244,92 @@ export class ModelViewer {
   }
   get turntable() {
     return this.o.turntable;
+  }
+
+  // ── Animation ──────────────────────────────────────────────────────────
+
+  /** A mixer for a model with clips, and its rest pose kept to go back to. */
+  private rig(m: LoadedModel) {
+    this.mixer = new AnimationMixer(m.root);
+    this.mixer.timeScale = this.anim.speed;
+    this.rest = [];
+    m.root.traverse((o) => {
+      this.rest.push({ o, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(), w: (o as Mesh).morphTargetInfluences?.slice() });
+      // A skinned mesh is culled by its rest pose's bounds, which a swing can reach past: there's only one model.
+      if ((o as SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+    });
+  }
+
+  private unrig() {
+    if (!this.mixer || !this.model) return;
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.model.root);
+    this.mixer = undefined;
+    this.action = undefined;
+    this.rest = [];
+    this.anim = { ...this.anim, clip: -1, playing: false };
+  }
+
+  private toRest() {
+    for (const r of this.rest) {
+      r.o.position.copy(r.p);
+      r.o.quaternion.copy(r.q);
+      r.o.scale.copy(r.s);
+      const w = (r.o as Mesh).morphTargetInfluences;
+      if (w && r.w) r.w.forEach((x, i) => (w[i] = x));
+    }
+  }
+
+  /** The model's clips' names and lengths (none for a model without). */
+  get clips() {
+    return this.model?.stats.animations ?? [];
+  }
+  get animation(): AnimationState {
+    return { ...this.anim };
+  }
+
+  /**
+   * Plays a clip, looping: by its index in `clips` or its name. The one already on carries on where it is;
+   * with no clip named, the one on (or the first) does. False when the model has no such clip.
+   */
+  play(clip?: number | string): boolean {
+    const clips = this.model?.animations ?? [];
+    if (!this.mixer || !clips.length) return false;
+    const i = clip === undefined ? Math.max(0, this.anim.clip) : typeof clip === "number" ? clip : clips.findIndex((c) => c.name === clip);
+    if (!clips[i]) return false;
+    if (i !== this.anim.clip || !this.action) {
+      this.mixer.stopAllAction();
+      // A clip leaves alone what it doesn't move: it starts from the rest pose, not from the last clip's.
+      this.toRest();
+      this.action = this.mixer.clipAction(clips[i]).reset().setLoop(LoopRepeat, Infinity).play();
+      this.anim.clip = i;
+    }
+    this.action.paused = false;
+    this.anim.playing = true;
+    this.kick();
+    return true;
+  }
+
+  /** Holds the clip where it is. */
+  pause() {
+    if (this.action) this.action.paused = true;
+    this.anim.playing = false;
+  }
+
+  /** No clip: the model back in its rest pose. */
+  stop() {
+    if (!this.mixer) return;
+    this.mixer.stopAllAction();
+    this.action = undefined;
+    this.toRest();
+    this.anim = { ...this.anim, clip: -1, playing: false };
+    this.redraw();
+  }
+
+  /** How fast clips play: 1 is as made, 0.5 half speed. Kept from model to model. */
+  setSpeed(x: number) {
+    this.anim.speed = x > 0 ? x : 1;
+    if (this.mixer) this.mixer.timeScale = this.anim.speed;
   }
 
   setBackground(css: string) {
@@ -321,8 +429,10 @@ export class ModelViewer {
     const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 1 / 60;
     this.last = t;
     const moved = this.controls?.update(dt) ?? false;
-    if (moved || this.dirty) this.draw();
-    if (moved || this.o.turntable) this.kick();
+    const playing = !!this.mixer && this.anim.playing;
+    if (playing) this.mixer!.update(dt);
+    if (moved || playing || this.dirty) this.draw();
+    if (moved || playing || this.o.turntable) this.kick();
     else this.last = 0;
   };
 

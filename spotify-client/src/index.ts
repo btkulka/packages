@@ -22,7 +22,7 @@ export {
   type SpotifySearchItemsOptions,
   type SpotifySearchType,
 } from "./items.js";
-export { SpotifyApiError, type FetchLike, type FetchLikeInit, type FetchLikeResponse } from "./http.js";
+export { SpotifyApiError, SpotifyRateLimitError, isSpotifyRateLimitError, type FetchLike, type FetchLikeInit, type FetchLikeResponse } from "./http.js";
 export type {
   SpotifyAlbumObject,
   SpotifyArtist,
@@ -33,3 +33,33 @@ export type {
   SpotifyTrack,
   SpotifyTrackObject,
 } from "./types.js";
+export {
+  SPOTIFY_AUTHORIZE_URL,
+  SPOTIFY_PLAYLIST_SCOPES,
+  SPOTIFY_LIBRARY_MODIFY_SCOPE,
+  SpotifySignInError,
+  authorizeUrl,
+  createPkcePair,
+  createSpotifyUserClient,
+  exchangeCode,
+  isSpotifySignInError,
+  isSpotifyUnregisteredUserError,
+  pkceChallenge,
+  randomVerifier,
+  refreshUserToken,
+  toLibraryTrack,
+  toPlaylistSummary,
+  type AuthorizeUrlOptions,
+  type PkcePair,
+  type ProgressFn,
+  type SpotifyLibraryTrack,
+  type SpotifyPlay,
+  type SpotifyPlaylistItem,
+  type SpotifyPlaylistSummary,
+  type SpotifySavedTrack,
+  type SpotifyUserClient,
+  type SpotifyUserClientOptions,
+  type SpotifyUserProfile,
+  type SpotifyUserToken,
+  type SpotifyUserTokenStore,
+} from "./user.js";

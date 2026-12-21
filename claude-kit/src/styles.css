@@ -439,6 +439,20 @@
 .ck-carousel { position: relative; margin: 2px 0; }
 /* Cards wrap to the chat's width in as many columns as fit (never a sideways scroll). */
 .ck-carousel__strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--ck-card-w, 172px), 100%), 1fr)); gap: 8px; padding: 2px; }
+.ck-audios { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
+.ck-audio { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 460px; padding: 8px 12px 8px 8px; border-radius: 12px; background: var(--ck-surface-2); box-shadow: inset 0 0 0 1px var(--ck-stroke-strong); font: 500 12px/16px var(--ck-font); color: var(--ck-ink); }
+.ck-audio.is-compact { max-width: none; flex: 1; padding: 4px 10px 4px 4px; background: transparent; box-shadow: none; }
+.ck-audio__play { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--ck-accent); color: var(--ck-on-accent, #1b1405); transition: filter var(--ck-quick); }
+.ck-audio__play:hover:not(:disabled) { filter: brightness(1.1); }
+.ck-audio__play:disabled { opacity: 0.4; }
+.ck-audio__name { flex: 0 1 38%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-audio__scrub { flex: 1 1 80px; min-width: 60px; height: 4px; accent-color: var(--ck-accent); }
+.ck-audio__time { flex: none; color: var(--ck-ink-3); font-variant-numeric: tabular-nums; }
+.ck-audiorow { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 10px; border-radius: 12px; background: var(--ck-surface-2); box-shadow: inset 0 0 0 1px var(--ck-stroke-strong); }
+.ck-audiorow.is-picked { box-shadow: inset 0 0 0 2px var(--ck-picked); background: var(--ck-selected); }
+.ck-audiorow__n { flex: none; width: 16px; color: var(--ck-ink-3); font: 500 12px/16px var(--ck-font); font-variant-numeric: tabular-nums; }
+.ck-audiorow__done { flex: none; color: var(--ck-ink-2); font: 600 12px/16px var(--ck-font); }
+@media (prefers-reduced-motion: reduce) { .ck-audio__play { transition: none; } }
 .ck-card { position: relative; flex: 0 0 var(--ck-card-w, 172px); margin: 0; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: var(--ck-surface-2); box-shadow: inset 0 0 0 1px var(--ck-stroke-strong); }
 .ck-card__open { display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; background: var(--ck-surface-3); }
 .ck-root .ck-card__open { cursor: zoom-in; }
@@ -628,5 +642,86 @@
 .ck-voiceband.is-speaking .ck-level > i:nth-child(5) { animation-delay: -0.45s; }
 @keyframes ck-say { from { height: 4px; } to { height: calc(6px + 10px * var(--ck-bar, 1)); } }
 @media (prefers-reduced-motion: reduce) { .ck-voiceband.is-speaking .ck-level > i, .ck-root .ck-iconbtn.ck-mic.is-live { animation: none; } }
-.ck-voiceband.is-paused .ck-voiceword { color: var(--ck-ink-3); }
+.ck-voiceband.is-muted .ck-voiceword { color: var(--ck-ink-3); }
 .ck-root .ck-voiceband .ck-voiceend { color: var(--ck-ink); }
+.ck-root .ck-voiceband .ck-iconbtn { width: 24px; height: 24px; }
+
+/* Voice mode on its stage (voice.tsx's VoiceStage), over the whole chat the way the Claude app has it: the orb in
+   the middle, what's being said under it, and Mute and End at the bottom. */
+.ck-stage { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; padding: 10px 18px 26px; background: radial-gradient(110% 70% at 50% 40%, color-mix(in srgb, var(--ck-claude) 8%, var(--ck-surface)) 0%, var(--ck-surface) 72%); animation: ck-fade 240ms ease-out; }
+.ck-stagetop { align-self: stretch; display: flex; justify-content: flex-end; }
+.ck-stagemid { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.ck-root .ck-orbbtn { flex: none; display: grid; place-items: center; width: min(260px, 78%); aspect-ratio: 1; margin-bottom: 10px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.ck-root .ck-orbbtn:disabled { cursor: default; }
+/* The orb as smoke (smoke.ts, WebGL): the canvas takes the whole button, so its glow has room around the sphere. */
+.ck-smoke { display: block; width: 100%; height: 100%; }
+/* The orb: Claude's colour, lit from the top left, swelling and glowing with --ck-level (Orb sets it each frame); a
+   slow sheen turns inside it. */
+.ck-orb { --ck-level: 0; position: relative; display: block; width: 56%; aspect-ratio: 1; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle at 34% 28%, color-mix(in srgb, #fff 50%, var(--ck-claude)) 0%, var(--ck-claude) 44%, color-mix(in srgb, #000 32%, var(--ck-claude)) 100%);
+  box-shadow: 0 0 calc(28px + 60px * var(--ck-level)) calc(2px + 14px * var(--ck-level)) color-mix(in srgb, var(--ck-claude) 38%, transparent);
+  scale: calc(0.94 + 0.3 * var(--ck-level));
+  transition: scale 70ms linear, box-shadow 70ms linear, filter 300ms ease, opacity 300ms ease;
+  animation: ck-breathe 3.8s ease-in-out infinite; }
+.ck-orb::before { content: ""; position: absolute; inset: 6%; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 18%, rgba(255, 255, 255, 0.5) 30%, transparent 44% 68%, rgba(255, 255, 255, 0.32) 80%, transparent 92%); filter: blur(12px); opacity: 0.55; animation: ck-spin 10s linear infinite; }
+.ck-stage.is-starting .ck-orb { opacity: 0.55; }
+/* Claude thinking: smaller, quicker, the sheen racing. */
+.ck-stage.is-thinking .ck-orb { animation: ck-ponder 1.5s ease-in-out infinite; }
+.ck-stage.is-thinking .ck-orb::before { opacity: 0.9; animation-duration: 1.6s; }
+/* Claude talking in a voice that can't be measured (the browser's): it moves by itself. */
+.ck-stage.is-speaking .ck-orb.is-free { animation: ck-chatter 0.46s ease-in-out infinite alternate; }
+.ck-stage.is-muted .ck-orb { filter: saturate(0.15) brightness(0.75); }
+@keyframes ck-breathe { 50% { transform: scale(1.04); } }
+@keyframes ck-ponder { 0%, 100% { transform: scale(0.86); } 50% { transform: scale(0.94); } }
+@keyframes ck-chatter { from { transform: scale(0.97); } to { transform: scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { .ck-orb, .ck-orb::before, .ck-stage.is-thinking .ck-orb, .ck-stage.is-speaking .ck-orb.is-free { animation: none; } }
+/* What's being said: Claude's in ink, theirs (as they talk) a shade back. */
+.ck-stagecap { margin: 0; max-width: 32ch; min-height: 46px; text-align: center; font: 400 17px/24px var(--ck-font); color: var(--ck-ink); text-wrap: pretty; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.ck-stagecap.is-you { color: var(--ck-ink-2); }
+.ck-stagehint { margin: 0; min-height: 16px; text-align: center; font: 400 12.5px/16px var(--ck-font); color: var(--ck-ink-3); }
+.ck-stagectl { flex: none; display: flex; gap: 32px; }
+/* Background jobs on the stage: named at the top with their colours, and circling the orb as dots in them (the ring
+   turns slowly; a job that just ended flashes and goes). The newest one's app icon floats frosted inside the glass. */
+.ck-stagetop { align-items: flex-start; gap: 8px; }
+.ck-joblegend { min-width: 0; margin: 2px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.ck-joblegend > li { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--ck-ink-2); font: 400 12px/16px var(--ck-font); animation: ck-fade var(--ck-quick) ease-out; }
+.ck-joblegend > li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-joblegend > li > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ck-dot); box-shadow: 0 0 6px var(--ck-dot); }
+.ck-joblegend > li.is-completed, .ck-joblegend > li.is-failed, .ck-joblegend > li.is-stopped { color: var(--ck-ink-3); }
+.ck-joblegend > li.is-failed > i { background: var(--ck-alert); box-shadow: none; }
+.ck-root .ck-orbbtn { position: relative; }
+.ck-jobring { position: absolute; inset: 0; pointer-events: none; animation: ck-spin 48s linear infinite; }
+.ck-jobarm { position: absolute; inset: 0; rotate: var(--ck-at); }
+.ck-jobdot { position: absolute; left: 50%; top: 13%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--ck-dot); box-shadow: 0 0 10px 1px var(--ck-dot); animation: ck-fade 400ms ease-out; }
+.ck-jobdot.is-completed, .ck-jobdot.is-stopped { animation: ck-jobdone 1.4s ease-out forwards; }
+.ck-jobdot.is-failed { background: var(--ck-alert); box-shadow: 0 0 10px 1px var(--ck-alert); animation: ck-jobdone 2.4s ease-out forwards; }
+@keyframes ck-jobdone { 0% { scale: 1; opacity: 1; } 30% { scale: 1.9; opacity: 1; } 100% { scale: 0.4; opacity: 0; } }
+.ck-orbicon { position: absolute; left: 50%; top: 50%; width: 28%; aspect-ratio: 1; translate: -50% -50%; display: grid; place-items: center; pointer-events: none; opacity: 0.32; filter: blur(1.4px) saturate(0.5) brightness(1.5); mix-blend-mode: screen; animation: ck-fade 900ms ease-out, ck-float 7s ease-in-out infinite; }
+.ck-orbicon > * { width: 100% !important; height: 100% !important; }
+.ck-orbicon svg, .ck-orbicon img { width: 100%; height: 100%; }
+@keyframes ck-float { 50% { translate: -50% calc(-50% - 4px); } }
+@media (prefers-reduced-motion: reduce) { .ck-jobring, .ck-orbicon { animation: none; } }
+
+/* What Claude did on the call, in cards over Mute and End: an image, a file changed, context loaded. Tapped, it opens. */
+.ck-glances { flex: none; display: flex; justify-content: center; gap: 6px; width: 100%; margin-bottom: 14px; }
+.ck-root .ck-glance { min-width: 0; max-width: 34%; display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 4px; border: 1px solid var(--ck-stroke); border-radius: 12px; background: color-mix(in srgb, var(--ck-surface-3) 60%, transparent); color: var(--ck-ink); text-align: left; cursor: pointer; animation: ck-rise 320ms var(--ck-ease) both; transition: background var(--ck-quick), border-color var(--ck-quick); }
+.ck-root .ck-glance:hover { background: var(--ck-surface-3); border-color: var(--ck-stroke-strong); }
+.ck-glance__icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; overflow: hidden; background: var(--ck-surface-3); color: var(--ck-ink-2); }
+.ck-glance__icon > img { width: 100%; height: 100%; object-fit: cover; }
+.ck-glance__wait { width: 100%; height: 100%; background: var(--ck-surface-3); }
+.ck-glance__words { min-width: 0; display: flex; flex-direction: column; }
+.ck-glance__words > small { color: var(--ck-ink-3); font: 400 10.5px/13px var(--ck-font); }
+.ck-glance__words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/15px var(--ck-font); }
+.ck-stage.is-held .ck-stagehint { color: var(--ck-ink-2); }
+
+/* A question waiting (an ask, a confirm, a choice of one): its options lettered, to tap or to say. The orb makes room. */
+.ck-stage.has-choices .ck-orbbtn { width: min(170px, 52%); margin-bottom: 0; }
+.ck-stagechoices { display: flex; flex-direction: column; gap: 6px; width: min(340px, 100%); }
+.ck-root .ck-stagechoice { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 14px 5px 6px; border: 1px solid var(--ck-stroke-strong); border-radius: 20px; background: color-mix(in srgb, var(--ck-surface-3) 70%, transparent); color: var(--ck-ink); font: 500 14px/18px var(--ck-font); text-align: left; cursor: pointer; transition: background var(--ck-quick), border-color var(--ck-quick); animation: ck-rise 260ms var(--ck-ease) both; }
+.ck-root .ck-stagechoice:hover { background: var(--ck-surface-3); border-color: color-mix(in srgb, var(--ck-claude) 45%, var(--ck-stroke-strong)); }
+.ck-stageletter { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--ck-claude) 22%, transparent); color: var(--ck-claude); font: 600 13px/1 var(--ck-font); }
+.ck-root .ck-roundbtn { display: grid; place-items: center; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: var(--ck-surface-3); color: var(--ck-ink); cursor: pointer; transition: background var(--ck-quick), color var(--ck-quick); }
+.ck-root .ck-roundbtn:hover { background: color-mix(in srgb, var(--ck-ink) 12%, var(--ck-surface-3)); }
+.ck-root .ck-roundbtn.is-muted { background: var(--ck-ink); color: var(--ck-surface); }
+.ck-root .ck-roundbtn.is-end { background: color-mix(in srgb, var(--ck-alert) 18%, var(--ck-surface-3)); color: var(--ck-alert); }
+.ck-root .ck-roundbtn.is-end:hover { background: color-mix(in srgb, var(--ck-alert) 28%, var(--ck-surface-3)); }

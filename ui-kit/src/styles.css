@@ -1076,6 +1076,7 @@ body.ui-sheet-open {
 .ui-input input,
 .ui-textarea,
 .ui-select select {
+  box-sizing: border-box;
   width: 100%;
   min-height: 48px;
   padding: 0 14px;
@@ -2025,6 +2026,12 @@ body.ui-keyboard-open .ui-tabbar {
   opacity: 0;
   transition: transform 240ms var(--ui-ease), opacity 200ms var(--ui-ease);
   pointer-events: none;
+}
+/* With the tab bar a rail (900px up, 236px and a 16px margin), the slim bar starts beside it, not over it. */
+@media (min-width: 900px) {
+  body:has(.ui-tabbar) .ui-compact-head {
+    left: 252px;
+  }
 }
 .ui-compact-head.is-shown {
   transform: none;

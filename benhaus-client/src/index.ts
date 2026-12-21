@@ -18,6 +18,7 @@ export type {
   UpdateEventInput,
   CredentialEnvResult,
   CredentialRead,
+  CredentialDeleteResult,
   CredentialSummary,
   CredentialsList,
   CredentialValues,

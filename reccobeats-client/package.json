@@ -1,0 +1,45 @@
+{
+  "name": "@btkulka/reccobeats-client",
+  "version": "0.1.0",
+  "description": "ReccoBeats for Ben's apps: the audio features Spotify no longer gives new apps (tempo, key and mode, energy, danceability, valence, acousticness, instrumentalness, liveness, loudness, speechiness) and track data with popularity and ISRC, looked up by Spotify track ID, 40 to a request, answered as a Map keyed by Spotify ID so unknown tracks are simply absent. No key needed. Built on http-kit (timeouts, AbortSignal, Retry-After on 429, backoff on 5xx and network errors). Also key names and the Camelot wheel: a pitch class and mode to \"F♯ minor\" or \"11A\", Camelot codes parsed back, and the keys that mix with one. Browser-safe: no node:* imports, no Buffer.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "reccobeats-client"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/http-kit": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

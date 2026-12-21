@@ -55,8 +55,12 @@ export function cleanTranscript(text: string): string {
     .replace(/\((?:[^)]*\b(?:silence|music|applause|laugh\w*|inaudible|noise|blank audio)\b[^)]*)\)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return /^(thanks? (?:you )?for watching[.!]*|subtitles by .*|you)$/i.test(t) ? "" : t;
+  // A clip of nothing but what whisper says over noise (it learned on subtitled videos) is nothing.
+  return t.split(/(?<=[.!?])\s+/).every((x) => PHANTOM.test(x.replace(/[.!?,\s]+$/, ""))) ? "" : t;
 }
+
+/** What whisper hears in noise: "Thank you.", "Thanks for watching!", "We'll see you next time." */
+const PHANTOM = /^(?:and )?(?:thank you(?: (?:so much|very much|for watching))?|thanks(?: for watching)?|(?:we'll |i'll )?see you (?:next time|in the next (?:one|video))|bye(?:[ -]bye)?|please (?:like and )?subscribe\b.*|subtitles by .*|you)$/i;
 
 const freePort = () =>
   new Promise<number>((resolve, reject) => {

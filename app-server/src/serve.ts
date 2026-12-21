@@ -8,6 +8,7 @@ import { freePort } from "@btkulka/proc-kit";
 import { appHosts, hostsAreDefault, tailscaleAddresses } from "./hosts.js";
 import { isCrossSiteWrite, json } from "./http.js";
 import type { Logger } from "./log.js";
+import { answerDevRunner, type BusyCheck } from "./restart.js";
 import { serveBoth, tailnetCert, type Dual, type TailnetCert } from "./tls.js";
 
 // One process on the app's port: its JSON API under /api, and its page. In dev, Vite runs in middleware mode
@@ -58,6 +59,11 @@ export interface StartAppOptions {
    * asked again every ten minutes until it does, then daily.
    */
   https?: "tailscale";
+  /**
+   * What the server is doing that a restart for a code change waits for, under app-server-dev: a job's label, or
+   * nothing when it's idle. Left out, a change restarts it at once.
+   */
+  busy?: BusyCheck;
 }
 
 export interface RunningApp {
@@ -279,6 +285,7 @@ export async function startApp(o: StartAppOptions): Promise<RunningApp> {
     process.on("SIGTERM", () => stop("SIGTERM"));
     process.on("SIGBREAK", () => stop("SIGBREAK"));
   }
+  answerDevRunner({ name: o.name, log, busy: o.busy, close });
   return { servers, hosts: listening, close };
 }
 

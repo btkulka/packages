@@ -74,6 +74,7 @@ The client:
 - `credentials.get(id, { app? })`: one credential's values, `{ id, fields, updatedAt }`, or `undefined` when Benhäus doesn't have it. `app` (your tool id) shows on its "Read by" line in Benhäus.
 - `credentials.env({ app })`: `{ env, missing }`, the variables Benhäus injects into that tool when it starts it.
 - `credentials.list()`, `credentials.set(input)`: credentials action=list and action=set (called by their old names, list_credentials and set_credential, which still work, so an older Benhäus answers too). Neither returns a secret field's value, and `set` refuses one: it creates a credential, names its adapter, env names and tools, and sets fields that aren't secret; Ben pastes keys in Settings › Credentials.
+- `credentials.delete(id)`: credentials action=delete (called by its old name, delete_credential), `{ deleted, references }`. Only for a delete Ben asked for, such as an app's Forget button; `deleted` is false when there was none.
 - `discovery()`: the address and token in use.
 
 Argument names are camelCase here and mapped to Benhäus's snake_case; unset fields aren't sent. Results keep Benhäus's own field names (`thread_id`, `message_id`).

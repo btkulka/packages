@@ -91,6 +91,60 @@ test("--inplace removes the Hips' horizontal drift and re-centres it on the rest
   assert.equal(r.clips[0]!.inplace, true);
 });
 
+/** An armature node over a root bone; `armRot` turns the armature, and an optional clip animates the root. */
+function framed(armRot: number[], rootRot: number[], rootT: number[], clip?: { rot: number[]; t: number[] }): Glb {
+  const json: any = {
+    asset: { version: "2.0" },
+    nodes: [{ name: "armature", rotation: armRot, children: [1] }, { name: "root", rotation: rootRot, translation: rootT, children: [2] }, { name: "hips", translation: [0, -0.03, 0.09] }],
+    bufferViews: [],
+    accessors: [],
+    animations: [],
+  };
+  const parts: Buffer[] = [];
+  let len = 0;
+  const push = (vals: number[], type: string) => {
+    const b = Buffer.from(new Float32Array(vals).buffer);
+    json.bufferViews.push({ buffer: 0, byteOffset: len, byteLength: b.length });
+    parts.push(b);
+    len += b.length;
+    json.accessors.push({ bufferView: json.bufferViews.length - 1, componentType: 5126, count: vals.length / (type === "SCALAR" ? 1 : type === "VEC3" ? 3 : 4), type });
+    return json.accessors.length - 1;
+  };
+  if (clip) {
+    const input = push([0], "SCALAR");
+    json.animations.push({
+      name: "idle",
+      samplers: [{ input, output: push(clip.rot, "VEC4") }, { input, output: push(clip.t, "VEC3") }, { input, output: push([0.1, 0, 0, 0.995], "VEC4") }],
+      channels: [{ sampler: 0, target: { node: 1, path: "rotation" } }, { sampler: 1, target: { node: 1, path: "translation" } }, { sampler: 2, target: { node: 2, path: "rotation" } }],
+    });
+  }
+  const bin = Buffer.concat(parts);
+  json.buffers = [{ byteLength: bin.length }];
+  return parseGlb(encodeGlb(json, bin));
+}
+
+test("a clip under a turned armature (Meshy's Z-up quadruped library files) is re-expressed in the rig's frame", () => {
+  const s = Math.SQRT1_2;
+  // The rig: Y-up, root at hip height. The library clip: armature +90° about X, root −90° and its translation in Z-up.
+  const base = framed([0, 0, 0, 1], [0, 0, 0, 1], [0, 0.37, -0.27]);
+  const clip = framed([s, 0, 0, s], [-s, 0, 0, s], [0, -0.27, -0.37], { rot: [-s, 0, 0, s], t: [0, -0.27, -0.37] });
+  const lines: string[] = [];
+  const r = mergeClipsGlb(base, [{ name: "idle", file: "i.glb" }], { log: (l) => lines.push(l) }, () => clip);
+  const out = parseGlb(r.glb);
+  const a = out.json.animations[0];
+  const track = (node: number, path: string) => floats(out, a.samplers[a.channels.find((c: any) => c.target.node === node && c.target.path === path).sampler].output).map((v) => +v.toFixed(4) + 0);
+  assert.deepEqual(track(1, "rotation"), [0, 0, 0, 1]);
+  assert.deepEqual(track(1, "translation"), [0, 0.37, -0.27]);
+  // A child bone is relative to the root: untouched.
+  assert.deepEqual(track(2, "rotation"), [0.1, 0, 0, 0.995]);
+  assert.ok(lines.includes("clip idle: root re-expressed in the rig's armature frame"));
+  // Same frames: nothing changes.
+  const same = mergeClipsGlb(base, [{ name: "idle", file: "i.glb" }], {}, () => framed([0, 0, 0, 1], [0, 0, 0, 1], [0, 0.37, -0.27], { rot: [0, 0, 0, 1], t: [0, 0.4, -0.2] }));
+  const o2 = parseGlb(same.glb);
+  const a2 = o2.json.animations[0];
+  assert.deepEqual(floats(o2, a2.samplers[a2.channels[1].sampler].output).map((v) => +v.toFixed(4)), [0, 0.4, -0.2]);
+});
+
 test("a clip from another rig keeps rotations and the Hips track scaled by the rest heights", () => {
   const base = glb(1.2);
   const r = mergeClipsGlb(base, [{ name: "walk", file: "w.glb" }], {}, () => glb(1, [walk]));

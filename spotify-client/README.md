@@ -1,9 +1,9 @@
 # @btkulka/spotify-client
 
-Spotify Web API over the client-credentials flow (public data, no user login), with only the calls Ben's apps make:
+Spotify Web API for Ben's apps: the client-credentials flow for public data, and user login with PKCE for the user's own library (below, [User login](#user-login-pkce)). Only the calls Ben's apps make:
 
 - a token that is cached in memory, optionally persisted through a store the app hands in (album-choice-ranker uses localStorage), refreshed a minute before it expires, and requested once however many calls are waiting on it;
-- a 401 refreshes the token and retries once; a 429 waits out `Retry-After` (capped at 60 s, up to 5 times);
+- a 401 refreshes the token and retries once; a 429 waits out `Retry-After` (up to 60 s, up to 5 times), and a longer wait fails at once with `SpotifyRateLimitError`, every call until then failing the same way without a request;
 - search, one artist, albums in batches of 20, every track of a public playlist, and URL/URI/ID parsing;
 - search by kind (tracks, albums, artists, playlists, podcasts, episodes) and lookups by ID, every result flattened into one `SpotifyItem` shape;
 - **a search box** (`@btkulka/spotify-client/search`): type, filter by kind with chips, pick, so nobody pastes links. Plain DOM, styled by `search.css`.
@@ -44,7 +44,7 @@ parseSpotifyLink("spotify:album:4m2880jivSbbyEGAKfITCa");                 // { t
 | `refreshMarginMs` | 60 000 | Fetch a new token this long before expiry. |
 | `tokenStore` | none | `{ load(): SpotifyToken \| null, save(token \| null) }`. Read when memory is empty, written on every new token, cleared (`save(null)`) on a 401 or `clearToken()`. Both calls are wrapped in try/catch. |
 | `maxRateLimitRetries` | 5 | 429s one call may wait out. |
-| `maxRetryAfterSeconds` | 60 | Ceiling on one wait. |
+| `maxRetryAfterSeconds` | 60 | The longest wait sat out; Spotify asking for longer throws `SpotifyRateLimitError` (`until`, epoch ms) and nothing is sent till then. |
 | `pageDelayMs` | 100 | Pause between playlist pages. |
 
 Client methods: `getToken(): Promise<SpotifyToken>` (`{ accessToken, expiresAt }`), `getAccessToken(): Promise<string>`, `clearToken()`, `testConnection()`, `get<T>(path, query?)`, `search(q, { type?, limit? })`, `searchItems(q, { types?, limit?, offset?, market? })`, `getItem(type, id, { market? })`, `getArtist(id)`, `getAlbums(ids)`, `getPlaylistTracks(urlOrUriOrId, onProgress?)`.
@@ -54,6 +54,49 @@ Other exports: `parseSpotifyId(input, kind)` (`kind`: track, album, artist, play
 **Errors.** Everything throws `SpotifyApiError` with `status` (HTTP status; 0 for timeouts, network errors and missing credentials) and `body` (the parsed error JSON, or the text). Messages say what Spotify said: `Spotify auth failed (401): invalid_client: Invalid client`, `Spotify API error (404): Non existing id`, `Spotify request to api.spotify.com timed out after 15000ms`. `getPlaylistTracks` turns 404 into "Playlist not found. Make sure the playlist exists and is public." and 403 into "This playlist is private. Only public playlists are supported." An unparseable playlist link throws a plain `Error` before any request.
 
 **Shapes.** `search` and `getPlaylistTracks` return candybar-manager's flattened `SpotifyTrack` / `SpotifyArtist` (snake_case: `album_image_url`, `release_year`, `external_url`…). `getArtist` and `getAlbums` return Spotify's own objects. Playlist items whose `track` is null are skipped; local files come through with `id: ""`.
+
+## User login (PKCE)
+
+For an app that works on the user's own library: their liked songs and their playlists. Authorization Code with PKCE, so the app holds only its client id, never a secret. The tokens live in a store the app hands in (Tidepool keeps them in its SQLite settings table); the client refreshes the access token a minute before it expires, saves a rotated refresh token when Spotify sends one, and signs out (`save(null)`) when Spotify refuses the refresh token.
+
+```ts
+import {
+  authorizeUrl, createPkcePair, createSpotifyUserClient, exchangeCode, isSpotifySignInError, isSpotifyUnregisteredUserError, randomVerifier,
+} from "@btkulka/spotify-client";
+
+// 1. Sign in: keep the verifier and state until the callback.
+const { verifier, challenge } = await createPkcePair();
+const state = randomVerifier(43);
+res.redirect(authorizeUrl({ clientId, redirectUri: "http://127.0.0.1:4801/api/spotify/callback", codeChallenge: challenge, state }));
+
+// 2. The callback: check state, then trade the code for tokens.
+const token = await exchangeCode({ clientId, redirectUri, code, codeVerifier: verifier });
+store.save(token);
+
+// 3. Calls as the user.
+const me = createSpotifyUserClient({ clientId, tokenStore: store });
+const liked = await me.savedTracks((loaded, total) => {});   // { addedAt, track: SpotifyLibraryTrack }[], newest first
+const fresh = await me.newSavedTracks((s) => known.get(s.track.id) === s.addedAt); // { songs, total, reachedKnown }: only those liked since
+const lists = await me.playlists();                          // SpotifyPlaylistSummary[]
+const items = await me.playlistItems(listId);                // { addedAt, addedBy, isLocal, type, track, uri }[]
+const made = await me.createPlaylist({ name: "Deep 124", description: "Kept by Tidepool" });
+await me.addItems(made.id, uris);                            // 100 a request
+await me.removeItems(made.id, uris, { snapshotId });          // every occurrence of each URI, 100 a request
+await me.saveToLibrary(["spotify:track:…"]);                 // likes them (PUT /me/library, 40 a request; needs user-library-modify)
+await me.removeFromLibrary(["spotify:track:…"]);             // unlikes them
+await me.libraryContains(["spotify:track:…"]);               // [true], in the order asked
+const artists = await me.getArtists(ids);                    // raw artist objects (genres), 50 a request
+```
+
+- **`createPkcePair(length = 64)`** gives `{ verifier, challenge }` (S256, WebCrypto). `randomVerifier(n)` is the verifier on its own (43–128 characters), also good for `state`; `pkceChallenge(verifier)` the challenge (RFC 7636's example is its test).
+- **`authorizeUrl({ clientId, redirectUri, codeChallenge, state, scopes?, showDialog? })`**. `scopes` default to `SPOTIFY_PLAYLIST_SCOPES`: `user-library-read`, `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-private`, `playlist-modify-public`. The redirect URI must be registered in the app's Spotify dashboard. On a loopback address Spotify allows plain HTTP with the IP written out (`http://127.0.0.1:4801/...`, never `localhost`), and for PKCE any port as long as the path matches a registered loopback URI.
+- **`exchangeCode({ clientId, redirectUri, code, codeVerifier })`** and **`refreshUserToken({ clientId, refreshToken })`** call the token endpoint and give a `SpotifyUserToken`: `{ accessToken, refreshToken, expiresAt, scope }`. A refresh that brings no new refresh token keeps the old one.
+- **`createSpotifyUserClient({ clientId, tokenStore, fetch?, timeoutMs?, refreshMarginMs?, maxRateLimitRetries?, maxRetryAfterSeconds?, rateLimitedUntil?, onRateLimited?, attempts?, pageDelayMs? })`**. `tokenStore` is `{ load(), save(token | null) }`; either may return a promise. Every call: a 401 refreshes once and retries, a 429 waits out `Retry-After` (up to 60 s, 5 times), a 5xx is tried 3 times. Spotify asking for a longer wait (after too many calls it can be hours) throws `SpotifyRateLimitError` (`isSpotifyRateLimitError`; `until` is when it takes calls again), and every call before then throws the same without a request, since calling early only keeps the app limited. `onRateLimited(until)` hears of each such wait and `rateLimitedUntil` hands one back after a restart; `rateLimitedUntil()` says whether the client is waiting. A timeout or network failure is tried again only for a GET: a write may have landed, so it is never sent twice.
+- Methods: `getToken()`, `isSignedIn()`, `signOut()`, `request(method, path, { query, body })` and `get(path, query)` for anything else, `me()`, `recentlyPlayed({ after?, limit? })` (the latest 50 plays at most, which is all Spotify keeps there; needs `user-read-recently-played`; `cursor` is the `after` for next time), `savedTracks(onProgress?)`, `newSavedTracks(known, onProgress?)` (the liked songs newer than the first one `known` says the app has: Spotify lists them newest first, so a library read before costs a request or two; `total` is Spotify's count of them all, `reachedKnown` false when the whole list was read), `playlists(onProgress?)`, `getPlaylist(id)` (null when unknown), `playlistItems(id, onProgress?)`, `createPlaylist({ name, description?, public?, collaborative? })` (private by default), `updatePlaylist(id, { name?, description?, public?, collaborative? })`, `addItems(id, uris, { position? })`, `removeItems(id, uris, { snapshotId? })`, `getArtists(ids)`, `getTracks(ids)`, `saveToLibrary(uris)` and `removeFromLibrary(uris)` (liking and unliking; `/me/library`, which took over from `/me/tracks` for saving in February 2026; needs `SPOTIFY_LIBRARY_MODIFY_SCOPE`, `user-library-modify`, which `SPOTIFY_PLAYLIST_SCOPES` leaves out), `libraryContains(uris)`. Lists follow Spotify's `next` link; batch calls drop malformed and repeated ids.
+- **Sign-in errors.** No saved token, or a refresh token Spotify refused (`invalid_grant`), throws `SpotifySignInError` (a `SpotifyApiError` with status 401); `isSpotifySignInError(e)` tells it apart, which is the app's cue to show Sign in again. A wrong client id or a Spotify outage is an ordinary `SpotifyApiError`, and the token stays. Spotify's 403 "the user may not be registered" (an app in development mode whose User Management list doesn't have the account that signed in, or whose owner has no Premium) is one too; `isSpotifyUnregisteredUserError(e)` tells it apart, since its fix is in the dashboard, not a new sign-in.
+- **Shapes**, camelCase like `SpotifyItem`: `SpotifyLibraryTrack` (`id`, `uri`, `name`, `artists` with ids, `albumId`, `albumName`, `albumImageUrl`, `releaseDate` and `releaseDatePrecision` as Spotify gives them, `durationMs`, `explicit`, `isrc`, `isLocal`, `isPlayable`, `url`; local files have `id: ""`), `SpotifyPlaylistSummary` (`id`, `uri`, `name`, `description`, `ownerId`, `ownerName`, `public`, `collaborative`, `snapshotId`, `trackCount`, `imageUrl`, `url`), `SpotifyUserProfile` (`id`, `accountId`, `name`, `uri`, `url`, `imageUrl`). `toLibraryTrack` and `toPlaylistSummary` are the flatteners.
+
+**Spotify's 2026 changes** (Personal tier, which was Development Mode): playlists are made with `POST /me/playlists` (no longer `/users/{id}/playlists`), and a playlist's contents are `/playlists/{id}/items`, where each entry holds `item` (the old `track` is read as a fallback) and a removal sends `{ items: [{ uri }] }`. A playlist's count is `items.total`. Tracks no longer carry `popularity` and artists no longer carry `popularity` or `followers`; genres, release dates and `added_at` are still there. The batch lookups (`/artists?ids=`, `/tracks?ids=`, `/albums?ids=`) came back in December 2026. A Personal-tier app's owner needs Premium, and only users added in the dashboard (5) can sign in.
 
 ## Search by kind
 
@@ -225,4 +268,4 @@ Watch for:
 
 ## Develop
 
-`npm run build` (tsc for ESM and CJS, then `scripts/assets.mjs` copies `search.css` into `dist`), `npm run typecheck`, `npm test` (builds, then runs `dist/esm/**/*.test.js` on `node:test`; stubbed fetch, no network). The search box has no DOM test here (node:test has no DOM); it was checked in Chrome against the live API and in Track Lab.
+The user-login calls are tested with a stubbed fetch in `src/user.test.ts`. `npm run build` (tsc for ESM and CJS, then `scripts/assets.mjs` copies `search.css` into `dist`), `npm run typecheck`, `npm test` (builds, then runs `dist/esm/**/*.test.js` on `node:test`; stubbed fetch, no network). The search box has no DOM test here (node:test has no DOM); it was checked in Chrome against the live API and in Track Lab.

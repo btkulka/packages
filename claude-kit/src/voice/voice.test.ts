@@ -11,6 +11,9 @@ describe("whisperCpp", () => {
     assert.equal(cleanTranscript(" Open the dashboard. [MUSIC] (soft music)"), "Open the dashboard.");
     assert.equal(cleanTranscript("Thanks for watching!"), "");
     assert.equal(cleanTranscript("Thank you, that's all."), "Thank you, that's all.");
+    assert.equal(cleanTranscript(" and we'll see you next time. Thank you. Thank you."), "");
+    assert.equal(cleanTranscript("Thank you."), "");
+    assert.equal(cleanTranscript("Thank you. Can you check the sync?"), "Thank you. Can you check the sync?");
   });
 
   it("picks the biggest model family there, leaving out VAD models", () => {

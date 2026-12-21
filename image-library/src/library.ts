@@ -196,6 +196,17 @@ const MIGRATIONS = [
     DELETE FROM changes WHERE seq <= new.seq - 1000 OR at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day');
   END;
   `,
+  // Collections behind Benhäus's lock. While the app says the lock is closed (setLockOpen), a locked one,
+  // everything below it, what's filed in any of them and every file under their folders are hidden. A
+  // collection locked or unlocked changes what every list holds, so it logs as "all".
+  `
+  ALTER TABLE collections ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
+  DROP TRIGGER changes_collections_update;
+  CREATE TRIGGER changes_collections_update AFTER UPDATE ON collections
+  BEGIN
+    INSERT INTO changes (lists) VALUES (CASE WHEN new.parent_id IS NOT old.parent_id OR new.locked IS NOT old.locked THEN 'all' ELSE 'collections' END);
+  END;
+  `,
 ];
 
 /** How many changed items changesSince names before it says to read everything instead. */
@@ -244,11 +255,50 @@ export class Library {
   /** Small shared state between the window and the MCP server (what to show, whether the window is up). */
   readonly state: KeyValueStore;
   private cache = new Map<string, StatementSync>();
+  /** Whether Benhäus's lock is open. Closed until the app says otherwise, so what's locked never shows by accident. */
+  private lockOpen: () => boolean = () => false;
 
   constructor(db: DatabaseSync, dbPath: string) {
     this.db = db;
     this.dbPath = dbPath;
     this.state = keyValueStore(db, "state");
+  }
+
+  /**
+   * Benhäus's lock, open or closed (a function is asked on every call). Closed, the default, hides the locked
+   * collections and everything behind them from every read: collections, searches and facets, find, tags,
+   * watched folders, info. Watched folders still bring files in and file them, whatever the lock says.
+   */
+  setLockOpen(open: boolean | (() => boolean)) {
+    this.lockOpen = typeof open === "function" ? open : () => open;
+  }
+
+  /** What the lock hides while it's closed: the locked collections and every one below them, and their folders. Null while it's open or nothing is locked. */
+  private hidden(): { ids: number[]; folders: string[] } | null {
+    if (this.lockOpen()) return null;
+    const rows = this.all(
+      "WITH RECURSIVE sub(id) AS (SELECT id FROM collections WHERE locked = 1 UNION SELECT c.id FROM collections c JOIN sub ON c.parent_id = sub.id) SELECT c.id, c.folder FROM collections c JOIN sub ON sub.id = c.id",
+    );
+    if (!rows.length) return null;
+    return { ids: rows.map((r) => Number(r.id)), folders: rows.flatMap((r) => (r.folder ? [String(r.folder)] : [])) };
+  }
+
+  /** SQL that's true of an item (as `a`) the lock hides: filed behind it, or a file under a locked folder. Null when nothing is hidden. */
+  private hiddenItem(a = "i", h = this.hidden()): { sql: string; args: SQLInputValue[] } | null {
+    if (!h) return null;
+    const parts = [`EXISTS (SELECT 1 FROM collection_images lci WHERE lci.image_id = ${a}.id AND lci.collection_id IN (${placeholders(h.ids)}))`];
+    const args: SQLInputValue[] = [...h.ids];
+    for (const f of h.folders) {
+      parts.push(`(${a}.folder = ? OR ${a}.folder LIKE ? ESCAPE '\\')`);
+      args.push(f, `${likeEscape(f)}/%`);
+    }
+    return { sql: `(${parts.join(" OR ")})`, args };
+  }
+
+  /** "AND NOT (hidden)" for a WHERE or a JOIN's ON, with its arguments; empty while nothing is hidden. */
+  private visible(a = "i", h = this.hidden()): { and: string; args: SQLInputValue[] } {
+    const x = this.hiddenItem(a, h);
+    return x ? { and: ` AND NOT ${x.sql}`, args: x.args } : { and: "", args: [] };
   }
 
   /** Asks the Gallery window to show something (it looks within a second, or on its next start). */
@@ -350,47 +400,81 @@ export class Library {
   }
 
   info(): LibraryInfo {
-    const c = (sql: string) => Number(this.get(sql)?.n ?? 0);
+    const v = this.visible();
+    const c = (where: string) => Number(this.get(`SELECT count(*) n FROM images i WHERE ${where}${v.and}`, ...v.args)?.n ?? 0);
     return {
       db: this.dbPath,
-      images: c("SELECT count(*) n FROM images WHERE missing = 0 AND kind = 'image'"),
-      meshes: c("SELECT count(*) n FROM images WHERE missing = 0 AND kind = 'model'"),
-      videos: c("SELECT count(*) n FROM images WHERE missing = 0 AND kind = 'video'"),
-      missing: c("SELECT count(*) n FROM images WHERE missing = 1"),
-      collections: c("SELECT count(*) n FROM collections"),
-      tags: c("SELECT count(*) n FROM tags"),
-      watches: c("SELECT count(*) n FROM watches"),
-      models: this.all("SELECT DISTINCT model FROM images WHERE model IS NOT NULL ORDER BY model").map((r) => String(r.model)),
+      images: c("i.missing = 0 AND i.kind = 'image'"),
+      meshes: c("i.missing = 0 AND i.kind = 'model'"),
+      videos: c("i.missing = 0 AND i.kind = 'video'"),
+      missing: c("i.missing = 1"),
+      collections: this.listCollections().length,
+      tags: this.listTags().length,
+      watches: this.listWatches().length,
+      models: this.all(`SELECT DISTINCT i.model FROM images i WHERE i.model IS NOT NULL${v.and} ORDER BY i.model`, ...v.args).map((r) => String(r.model)),
+      locked: Number(this.get("SELECT count(*) n FROM collections WHERE locked = 1")?.n ?? 0),
+      lockOpen: this.lockOpen(),
     };
   }
 
   // ── Collections ────────────────────────────────────────────────────────
 
+  /** Every collection, but none behind the lock while it's closed (their counts leave out what it hides too). */
   listCollections(): CollectionInfo[] {
-    const rows = this.all("SELECT id, parent_id, name, folder, note FROM collections ORDER BY sort, name COLLATE NOCASE");
+    return this.collectionsOf(this.hidden());
+  }
+
+  /** The collections with `h` hidden (null: every one, whatever the lock says, for the library's own work). */
+  private collectionsOf(h: { ids: number[]; folders: string[] } | null): CollectionInfo[] {
+    const rows = this.all("SELECT id, parent_id, name, folder, note, locked FROM collections ORDER BY sort, name COLLATE NOCASE");
+    const v = this.visible("i", h);
     const direct = new Map(
-      this.all("SELECT ci.collection_id id, count(*) n FROM collection_images ci JOIN images i ON i.id = ci.image_id AND i.missing = 0 GROUP BY ci.collection_id").map((r) => [Number(r.id), Number(r.n)]),
+      this.all(`SELECT ci.collection_id id, count(*) n FROM collection_images ci JOIN images i ON i.id = ci.image_id AND i.missing = 0${v.and} GROUP BY ci.collection_id`, ...v.args).map((r) => [Number(r.id), Number(r.n)]),
     );
     const total = new Map(
       this.all(
         `WITH RECURSIVE sub(root, id) AS (SELECT id, id FROM collections UNION ALL SELECT sub.root, c.id FROM collections c JOIN sub ON c.parent_id = sub.id)
-         SELECT sub.root id, count(DISTINCT ci.image_id) n FROM sub JOIN collection_images ci ON ci.collection_id = sub.id JOIN images i ON i.id = ci.image_id AND i.missing = 0 GROUP BY sub.root`,
+         SELECT sub.root id, count(DISTINCT ci.image_id) n FROM sub JOIN collection_images ci ON ci.collection_id = sub.id JOIN images i ON i.id = ci.image_id AND i.missing = 0${v.and} GROUP BY sub.root`,
+        ...v.args,
       ).map((r) => [Number(r.id), Number(r.n)]),
     );
     const byId = new Map(rows.map((r) => [Number(r.id), r]));
-    const pathOf = (id: number): string => {
-      const parts: string[] = [];
-      for (let r = byId.get(id), guard = 0; r && guard < 64; r = r.parent_id == null ? undefined : byId.get(Number(r.parent_id)), guard++) parts.unshift(String(r.name));
-      return parts.join(" › ");
+    const up = (id: number) => {
+      const chain: Row[] = [];
+      for (let r = byId.get(id), guard = 0; r && guard < 64; r = r.parent_id == null ? undefined : byId.get(Number(r.parent_id)), guard++) chain.unshift(r);
+      return chain;
     };
-    return rows.map((r) => {
-      const id = Number(r.id);
-      return { id, parentId: num(r.parent_id), name: String(r.name), folder: (r.folder as string | null) ?? null, note: String(r.note ?? ""), count: direct.get(id) ?? 0, total: total.get(id) ?? 0, path: pathOf(id) };
-    });
+    const hide = new Set(h?.ids ?? []);
+    return rows
+      .filter((r) => !hide.has(Number(r.id)))
+      .map((r) => {
+        const id = Number(r.id);
+        const chain = up(id);
+        return {
+          id,
+          parentId: num(r.parent_id),
+          name: String(r.name),
+          folder: (r.folder as string | null) ?? null,
+          note: String(r.note ?? ""),
+          count: direct.get(id) ?? 0,
+          total: total.get(id) ?? 0,
+          path: chain.map((x) => String(x.name)).join(" › "),
+          locked: Number(r.locked) === 1,
+          underLock: chain.slice(0, -1).some((x) => Number(x.locked) === 1),
+        };
+      });
   }
 
+  /** A collection by id; one behind the lock isn't there while it's closed. */
   collection(id: number): CollectionInfo {
     const c = this.listCollections().find((x) => x.id === id);
+    if (!c) throw new LibraryError(`No collection #${id}.`);
+    return c;
+  }
+
+  /** A collection by id, whatever the lock says: for filing into, which only hides more. */
+  private anyCollection(id: number): CollectionInfo {
+    const c = this.collectionsOf(null).find((x) => x.id === id);
     if (!c) throw new LibraryError(`No collection #${id}.`);
     return c;
   }
@@ -427,14 +511,14 @@ export class Library {
     throw new LibraryError(`No collection called "${parts[0]}".`);
   }
 
-  createCollection(o: { name: string; parentId?: number | null; folder?: string | null; note?: string }): CollectionInfo {
+  createCollection(o: { name: string; parentId?: number | null; folder?: string | null; note?: string; locked?: boolean }): CollectionInfo {
     const name = o.name.trim();
     if (!name) throw new LibraryError("A collection needs a name.");
     if (/[>›]/.test(name)) throw new LibraryError("A collection's name can't hold > or ›; those separate a path.");
     if (o.parentId != null) this.collection(o.parentId);
     try {
-      const id = Number(this.run("INSERT INTO collections (parent_id, name, folder, note) VALUES (?, ?, ?, ?)", o.parentId ?? null, name, o.folder ? normPath(o.folder) : null, o.note ?? "").lastInsertRowid);
-      return this.collection(id);
+      const id = Number(this.run("INSERT INTO collections (parent_id, name, folder, note, locked) VALUES (?, ?, ?, ?, ?)", o.parentId ?? null, name, o.folder ? normPath(o.folder) : null, o.note ?? "", o.locked === true).lastInsertRowid);
+      return this.anyCollection(id);
     } catch (e) {
       if (/UNIQUE/i.test(String(e))) throw new LibraryError(`There's already a collection called "${name}" there.`);
       throw e;
@@ -454,7 +538,8 @@ export class Library {
     return hit!;
   }
 
-  updateCollection(id: number, o: { name?: string; parentId?: number | null; folder?: string | null; note?: string }): CollectionInfo {
+  /** `locked`: behind Benhäus's lock or not. Locked while the lock is closed, it's hidden from then on (what's answered is the last look at it). */
+  updateCollection(id: number, o: { name?: string; parentId?: number | null; folder?: string | null; note?: string; locked?: boolean }): CollectionInfo {
     const c = this.collection(id);
     if (o.parentId !== undefined && o.parentId !== null) {
       if (this.descendants(id).includes(o.parentId)) throw new LibraryError(`Can't put ${c.path} inside itself.`);
@@ -465,18 +550,19 @@ export class Library {
     if (/[>›]/.test(name)) throw new LibraryError("A collection's name can't hold > or ›; those separate a path.");
     try {
       this.run(
-        "UPDATE collections SET name = ?, parent_id = ?, folder = ?, note = ? WHERE id = ?",
+        "UPDATE collections SET name = ?, parent_id = ?, folder = ?, note = ?, locked = ? WHERE id = ?",
         name,
         o.parentId === undefined ? c.parentId : o.parentId,
         o.folder === undefined ? c.folder : o.folder ? normPath(o.folder) : null,
         o.note === undefined ? c.note : o.note,
+        o.locked === undefined ? c.locked : o.locked,
         id,
       );
     } catch (e) {
       if (/UNIQUE/i.test(String(e))) throw new LibraryError(`There's already a collection called "${name}" there.`);
       throw e;
     }
-    return this.collection(id);
+    return this.anyCollection(id);
   }
 
   /** Deletes the collection and everything below it. Images stay in the library. */
@@ -489,7 +575,8 @@ export class Library {
 
   /** Files images into a collection: add (also keeps them where they are), move (out of `fromId`, or out of every other collection) or remove. */
   fileImages(ids: number[], collectionId: number, mode: FileMode = "add", fromId?: number | null): { changed: number } {
-    this.collection(collectionId);
+    // Whatever the lock says: a watched folder files into a locked collection while it's closed.
+    this.anyCollection(collectionId);
     if (!ids.length) return { changed: 0 };
     return this.tx(() => {
       let changed = 0;
@@ -603,6 +690,11 @@ export class Library {
     }
     if (missing === "hide") where.push("i.missing = 0");
     else if (missing === "only") where.push("i.missing = 1");
+    const hide = this.hiddenItem();
+    if (hide) {
+      where.push(`NOT ${hide.sql}`);
+      args.push(...hide.args);
+    }
     if (q.collectionId != null) {
       const ids = q.includeSub === false ? [q.collectionId] : this.descendants(q.collectionId);
       where.push(`EXISTS (SELECT 1 FROM collection_images ci WHERE ci.image_id = i.id AND ci.collection_id IN (${placeholders(ids)}))`);
@@ -715,6 +807,14 @@ export class Library {
 
   /** An image by id, by path, or by a file: address. */
   find(ref: number | string): ImageRow | undefined {
+    const r = this.row(ref);
+    if (!r) return undefined;
+    const hide = this.hiddenItem();
+    return hide && this.get(`SELECT 1 FROM images i WHERE i.id = ? AND ${hide.sql}`, r.id, ...hide.args) ? undefined : r;
+  }
+
+  /** An item by id or path, whatever the lock says: for keeping the library in step with the disk. */
+  private row(ref: number | string): ImageRow | undefined {
     const r =
       typeof ref === "number" || /^\s*#?\d+\s*$/.test(ref)
         ? this.get(`SELECT ${Library.COLS} FROM images i WHERE i.id = ?`, typeof ref === "number" ? ref : Number(ref.replace(/\D/g, "")))
@@ -984,7 +1084,7 @@ export class Library {
 
   /** Adds files and folders (folders recursively) to the library, optionally filing and tagging them: pictures, 3D models and videos. */
   async addPaths(paths: string[], o: { collectionId?: number | null; tags?: string[]; recursive?: boolean } = {}): Promise<AddResult> {
-    if (o.collectionId != null) this.collection(o.collectionId);
+    if (o.collectionId != null) this.anyCollection(o.collectionId);
     const res: AddResult = { added: [], existing: [], skipped: [] };
     for (const raw of paths) {
       const fp = normPath(raw);
@@ -1075,7 +1175,7 @@ export class Library {
     const sc = sidecarOf(img.path);
     if (existsSync(sc) && sidecarOf(to) !== sc) await rename(sc, sidecarOf(to)).catch(() => {});
     this.run("UPDATE images SET path = ?, name = ?, ext = ? WHERE id = ?", to, nameOf(to), extOf(to), id);
-    return this.find(id)!;
+    return this.row(id)!;
   }
 
   /** A model's rename: the file and its sidecars named after it (a.json, a.meta.json, a-prompt.json); its parts keep their names (the sidecar lists them). */
@@ -1089,7 +1189,7 @@ export class Library {
     await rename(img.path, to);
     for (const [a, b] of named) await rename(a, b).catch(() => {});
     this.run("UPDATE images SET path = ?, name = ?, ext = ? WHERE id = ?", to, nameOf(to), extOf(to), img.id);
-    return this.find(img.id)!;
+    return this.row(img.id)!;
   }
 
   markMissing(path: string): boolean {
@@ -1154,13 +1254,13 @@ export class Library {
         this.removeImages(gone);
       }
       const item = meshBeside(fp) ?? fp;
-      const known = this.find(item);
+      const known = this.row(item);
       const r = await this.upsertFile(item).catch(() => undefined);
       if (r) {
         changed ||= r.changed;
         if (r.isNew && !known) this.fileNew(r.id, item);
       }
-    } else if (existsSync(fp) && this.find(fp)?.kind === "model") await refresh(fp);
+    } else if (existsSync(fp) && this.row(fp)?.kind === "model") await refresh(fp);
     return changed;
   }
 
@@ -1174,19 +1274,25 @@ export class Library {
       const json = `${dir}/${stem.slice(0, i)}.json`;
       if (!existsSync(json)) continue;
       const item = meshBeside(json) ?? json;
-      if (this.find(item)) changed = (await this.upsertFile(item).catch(() => ({ changed: false }))).changed || changed;
+      if (this.row(item)) changed = (await this.upsertFile(item).catch(() => ({ changed: false }))).changed || changed;
     }
     return changed;
   }
 
   // ── Tags ───────────────────────────────────────────────────────────────
 
+  /** Every tag and how many items have it; while the lock is closed, without what it hides, and a tag only they have isn't listed. */
   listTags(): TagInfo[] {
-    return this.all("SELECT t.id, t.name, count(i.id) n FROM tags t LEFT JOIN image_tags it ON it.tag_id = t.id LEFT JOIN images i ON i.id = it.image_id AND i.missing = 0 GROUP BY t.id ORDER BY t.name COLLATE NOCASE").map((r) => ({
-      id: Number(r.id),
-      name: String(r.name),
-      count: Number(r.n),
-    }));
+    const hide = this.hiddenItem("x");
+    const v = this.visible();
+    const rows = this.all(
+      `SELECT t.id, t.name, count(i.id) n, count(it.image_id) tagged${hide ? `, count(x.id) hidden` : ""} FROM tags t LEFT JOIN image_tags it ON it.tag_id = t.id
+       LEFT JOIN images i ON i.id = it.image_id AND i.missing = 0${v.and}${hide ? ` LEFT JOIN images x ON x.id = it.image_id AND ${hide.sql}` : ""}
+       GROUP BY t.id ORDER BY t.name COLLATE NOCASE`,
+      ...v.args,
+      ...(hide?.args ?? []),
+    );
+    return rows.filter((r) => !(Number(r.hidden ?? 0) > 0 && Number(r.hidden) === Number(r.tagged))).map((r) => ({ id: Number(r.id), name: String(r.name), count: Number(r.n) }));
   }
 
   tagImages(ids: number[], add: string[] = [], remove: string[] = []): { added: number; removed: number } {
@@ -1252,7 +1358,8 @@ export class Library {
 
   /** A stack's members in order, the front first. */
   stackItems(id: number): ImageRow[] {
-    return this.all(`SELECT ${Library.COLS} FROM images i WHERE i.stack_id = ? ORDER BY i.stack_pos, i.id`, id).map((r) => this.rowOf(r));
+    const v = this.visible();
+    return this.all(`SELECT ${Library.COLS} FROM images i WHERE i.stack_id = ?${v.and} ORDER BY i.stack_pos, i.id`, id, ...v.args).map((r) => this.rowOf(r));
   }
 
   /**
@@ -1354,9 +1461,20 @@ export class Library {
 
   // ── Watched folders ────────────────────────────────────────────────────
 
+  /** The watched folders; while the lock is closed, not one that feeds a locked collection or lies under a locked folder. */
   listWatches(): WatchInfo[] {
-    const cols = this.listCollections();
-    return this.all("SELECT id, folder, collection_id, recursive, enabled, last_scan FROM watches ORDER BY folder COLLATE NOCASE").map((r) => ({
+    return this.watchesOf(this.hidden());
+  }
+
+  /** Every watched folder, whatever the lock says: for the app's own file watching (createWatchers), never to show. */
+  watchedFolders(): WatchInfo[] {
+    return this.watchesOf(null);
+  }
+
+  private watchesOf(h: { ids: number[]; folders: string[] } | null): WatchInfo[] {
+    const cols = this.collectionsOf(h);
+    const hides = (r: Row) => !!h && ((r.collection_id != null && h.ids.includes(Number(r.collection_id))) || h.folders.some((f) => isUnder(String(r.folder), f)));
+    return this.all("SELECT id, folder, collection_id, recursive, enabled, last_scan FROM watches ORDER BY folder COLLATE NOCASE").filter((r) => !hides(r)).map((r) => ({
       id: Number(r.id),
       folder: String(r.folder),
       collectionId: num(r.collection_id),
@@ -1374,10 +1492,10 @@ export class Library {
     return w;
   }
 
-  /** The enabled watch that covers a path (the deepest, if they nest). */
+  /** The enabled watch that covers a path (the deepest, if they nest), whatever the lock says. */
   watchFor(path: string): WatchInfo | undefined {
     const fp = normPath(path);
-    return this.listWatches()
+    return this.watchesOf(null)
       .filter((w) => w.enabled && isUnder(fp, w.folder) && (w.recursive || folderOf(fp).toLowerCase() === w.folder.toLowerCase()))
       .sort((a, b) => b.folder.length - a.folder.length)[0];
   }
@@ -1414,7 +1532,14 @@ export class Library {
 
   /** Reads a watched folder: new images come in (filed into its collection), changed ones refresh, gone ones are marked missing. */
   async scanWatch(id: number): Promise<ScanResult> {
-    const w = this.watch(id);
+    // Whatever the lock says, like the file watching: what comes in behind it stays hidden.
+    const w = this.watchesOf(null).find((x) => x.id === id);
+    if (!w) throw new LibraryError(`No watched folder #${id}.`);
+    return this.scanOne(w);
+  }
+
+  private async scanOne(w: WatchInfo): Promise<ScanResult> {
+    const id = w.id;
     const res: ScanResult = { seen: 0, added: 0, updated: 0, missing: 0, errors: [] };
     if (!w.exists) {
       res.errors.push(`${w.folder} isn't there (yet).`);
@@ -1460,8 +1585,9 @@ export class Library {
 
   async scanAll(): Promise<ScanResult> {
     const total: ScanResult = { seen: 0, added: 0, updated: 0, missing: 0, errors: [] };
-    for (const w of this.listWatches().filter((x) => x.enabled)) {
-      const r = await this.scanWatch(w.id);
+    // Every one, whatever the lock says: what's behind it still comes in.
+    for (const w of this.watchesOf(null).filter((x) => x.enabled)) {
+      const r = await this.scanOne(w);
       total.seen += r.seen;
       total.added += r.added;
       total.updated += r.updated;

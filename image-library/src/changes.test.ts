@@ -152,16 +152,16 @@ test("a file from before the log gets it on opening, and an older copy already r
   const first = openLibrary(DatabaseSync, f);
   const pic = (await first.addPaths([join(dir, "art", "a0.png")], { tags: ["kept"] })).added[0];
   first.close();
-  // As the file was before the log: no table, no triggers, schema version 5.
+  // As the file was before the log: no table, no triggers, no lock on collections, schema version 5.
   const raw = new DatabaseSync(f);
   for (const r of raw.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'").all() as { name: string }[]) raw.exec(`DROP TRIGGER ${r.name}`);
-  raw.exec("DROP TABLE changes; PRAGMA user_version = 5;");
+  raw.exec("DROP TABLE changes; ALTER TABLE collections DROP COLUMN locked; PRAGMA user_version = 5;");
   // An older copy of the package, running already: its statement was made before the triggers were there.
   raw.exec("PRAGMA foreign_keys = ON");
   const oldNote = raw.prepare("UPDATE images SET note = ? WHERE id = ?");
   const lib = openLibrary(DatabaseSync, f);
   try {
-    assert.equal(Number((lib.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version), 6);
+    assert.equal(Number((lib.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version), 7);
     assert.deepEqual(lib.search({}).items.map((r) => [r.id, r.tags]), [[pic, ["kept"]]], "what was there stays");
     const seq = lib.changeSeq();
     oldNote.run("from the old copy", pic);

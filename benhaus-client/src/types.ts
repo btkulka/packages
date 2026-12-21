@@ -294,6 +294,12 @@ export interface CredentialSummary {
   test?: { ok: boolean; status?: number; elapsedMs: number; at: string; error?: string; hint?: string };
 }
 
+/** What credentials action=delete answers: whether it was there, and the services' env lines that named it. */
+export interface CredentialDeleteResult {
+  deleted: boolean;
+  references: { tool: string; env: string; field: string; ok: boolean }[];
+}
+
 export interface CredentialsList {
   encrypted: boolean;
   credentials: CredentialSummary[];

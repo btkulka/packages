@@ -64,9 +64,9 @@ import { transcriptTail } from "./transcript.js";
 const TAIL_ENTRIES = 900;
 
 const IMAGES_NOTE =
-  "This chat shows images: ones the person attaches come with their message, and to show them one, put it in your reply as markdown, ![what it is](a path or an https address), on a line of its own; they can open it large or save it.";
+  "This chat shows images: ones the person attaches come with their message, and to show them one, put it in your reply as markdown, ![what it is](a path or an https address), on a line of its own; they can open it large or save it. An audio file (.mp3, .wav, .ogg, .m4a, .flac) the same way, ![what it is](a path), on a line of its own, plays in a small player.";
 
-const BLOCKS_NOTE = `To have the person pick an image (one carousel, or a group of carousels picked together), choose between options, confirm, fill in a few fields, log numbers (tally) or pick a day (when), call ${BLOCK_TOOL_NAME} instead of asking in words and ending your turn: the chat draws it, and their answer comes back as the tool's result. To show figures (streaks, trends, a review), use its stats kind instead of a table.`;
+const BLOCKS_NOTE = `To have the person pick an image or listen and pick an audio file (one carousel or list, or a group of them picked together), choose between options, confirm, fill in a few fields, log numbers (tally) or pick a day (when), call ${BLOCK_TOOL_NAME} instead of asking in words and ending your turn: the chat draws it, and their answer comes back as the tool's result. To show figures (streaks, trends, a review), use its stats kind instead of a table.`;
 
 type Value<T> = T | (() => T);
 const val = <T>(v: Value<T>): T => (typeof v === "function" ? (v as () => T)() : v);

@@ -1,4 +1,4 @@
-import { Box3, Color, DoubleSide, Group, LinearSRGBColorSpace, LoadingManager, Mesh, MeshStandardMaterial, SRGBColorSpace, Vector3, type BufferGeometry, type Material, type Object3D, type Texture } from "three";
+import { Box3, Color, DoubleSide, Group, LinearSRGBColorSpace, LoadingManager, Mesh, MeshStandardMaterial, SRGBColorSpace, Vector3, type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
@@ -31,6 +31,13 @@ export interface TextureStat {
   height: number;
 }
 
+/** An animation clip a model brings (a .glb's or .gltf's), by its name. */
+export interface ClipInfo {
+  name: string;
+  /** In seconds. */
+  duration: number;
+}
+
 /** What a loaded model holds, counted from what three.js built. */
 export interface ModelStats {
   format: ModelFormat;
@@ -44,11 +51,15 @@ export interface ModelStats {
   size: [number, number, number];
   /** Files it names that couldn't be read (a set's part, a texture). */
   missing: string[];
+  /** Its animation clips, in the file's order (none for an OBJ or a set). */
+  animations: ClipInfo[];
 }
 
 export interface LoadedModel {
   root: Object3D;
   stats: ModelStats;
+  /** Its animation clips, for an AnimationMixer on root. */
+  animations: AnimationClip[];
   /** Frees its blob: addresses (the viewer frees the GPU side). */
   release(): void;
 }
@@ -124,12 +135,12 @@ function glbJson(buf: ArrayBuffer): Record<string, unknown> | undefined {
 const gltfFiles = (j: Record<string, unknown> | undefined) =>
   [...((j?.buffers as { uri?: string }[] | undefined) ?? []), ...((j?.images as { uri?: string }[] | undefined) ?? [])].flatMap((x) => (x.uri && !/^data:/i.test(x.uri) ? [x.uri] : []));
 
-async function loadGltf(src: ModelSource, buf: ArrayBuffer, binary: boolean, beside: Beside): Promise<Object3D> {
+async function loadGltf(src: ModelSource, buf: ArrayBuffer, binary: boolean, beside: Beside): Promise<{ root: Object3D; animations: AnimationClip[] }> {
   const text = binary ? undefined : td.decode(buf);
   const json = binary ? glbJson(buf) : (JSON.parse(text!) as Record<string, unknown>);
   for (const f of gltfFiles(json)) await beside.add(f);
   const gltf = await new GLTFLoader(beside.manager()).parseAsync(binary ? buf : text!, "");
-  return gltf.scene;
+  return { root: gltf.scene, animations: gltf.animations };
 }
 
 /** A grey for meshes that bring no material of their own (an OBJ without .mtl). */
@@ -221,7 +232,7 @@ async function loadSet(src: ModelSource, buf: ArrayBuffer, beside: Beside): Prom
 const MAPS = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "alphaMap", "bumpMap"] as const;
 
 /** Counts what three.js built: triangles, vertices, materials, textures, colours, size. */
-export function statsOf(root: Object3D, format: ModelFormat, missing: string[] = []): ModelStats {
+export function statsOf(root: Object3D, format: ModelFormat, missing: string[] = [], animations: AnimationClip[] = []): ModelStats {
   let triangles = 0;
   let vertices = 0;
   let meshes = 0;
@@ -249,7 +260,7 @@ export function statsOf(root: Object3D, format: ModelFormat, missing: string[] =
     }
   });
   const size = new Box3().setFromObject(root).getSize(new Vector3());
-  return { format, triangles, vertices, meshes, materials: mats.size, textures: [...tex.values()], vertexColors, size: [size.x, size.y, size.z], missing };
+  return { format, triangles, vertices, meshes, materials: mats.size, textures: [...tex.values()], vertexColors, size: [size.x, size.y, size.z], missing, animations: animations.map((c) => ({ name: c.name, duration: c.duration })) };
 }
 
 /** Reads a model: .glb, .gltf, .obj (with its .mtl), or a set's .json with its parts. */
@@ -259,8 +270,8 @@ export async function loadModel(src: ModelSource): Promise<LoadedModel> {
   const buf = await src.read("");
   const beside = new Beside(src);
   try {
-    const root = format === "glb" || format === "gltf" ? await loadGltf(src, buf, format === "glb", beside) : format === "obj" ? await loadObj(src, buf, beside) : await loadSet(src, buf, beside);
-    return { root, stats: statsOf(root, format, beside.missing), release: () => beside.release() };
+    const { root, animations } = format === "glb" || format === "gltf" ? await loadGltf(src, buf, format === "glb", beside) : { root: format === "obj" ? await loadObj(src, buf, beside) : await loadSet(src, buf, beside), animations: [] };
+    return { root, animations, stats: statsOf(root, format, beside.missing, animations), release: () => beside.release() };
   } catch (e) {
     beside.release();
     throw e;

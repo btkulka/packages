@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { carouselsIn, imageLine, imageRun, pickedAt, picksIn, pickText, setKey } from "./picks.js";
+import { audioLine, audioRun, carouselsIn, imageLine, imageRun, pickedAt, picksIn, pickText, setKey } from "./picks.js";
 import type { ChatItem } from "../types.js";
 
 const claude = (id: string, text: string): ChatItem => ({ kind: "claude", id, text });
@@ -118,5 +118,25 @@ describe("picksIn / pickedAt", () => {
     const picks = picksIn([reply, you("y1", pickText(set, 1)), again, you("y2", pickText(set2, 0))]);
     assert.equal(pickedAt(set, picks), 1);
     assert.equal(pickedAt(set2, picks), 0);
+  });
+});
+
+describe("audio lines", () => {
+  it("reads a line that's only audio, as an image or a link, and never a table's row", () => {
+    assert.deepEqual(audioLine("![soft chime](D:/sfx/notice.mp3)"), [{ ref: "D:/sfx/notice.mp3", alt: "soft chime" }]);
+    assert.deepEqual(refs(audioLine("[a](a.wav) [b](b.ogg)")), ["a.wav", "b.ogg"]);
+    assert.equal(audioLine("![pic](a.png)"), undefined);
+    assert.equal(audioLine("listen: [a](a.mp3)"), undefined);
+    assert.equal(audioLine("| [a](a.mp3) |"), undefined);
+    assert.equal(audioLine("[page](https://x.test/page)"), undefined);
+  });
+  it("a run of audio lines, blank lines between allowed, stops at anything else", () => {
+    const lines = ["![a](a.mp3)", "", "[b](b.mp3)", "text", "![c](c.mp3)"];
+    assert.deepEqual(audioRun(lines, 0), { clips: [{ ref: "a.mp3", alt: "a" }, { ref: "b.mp3", alt: "b" }], end: 2 });
+    assert.equal(audioRun(lines, 3), undefined);
+  });
+  it("audio is never an image: not a picture line, not in a carousel", () => {
+    assert.equal(imageLine("![a](a.mp3)"), undefined);
+    assert.deepEqual(carouselsIn(["![a](a.png)", "![b](b.mp3)", "![c](c.png)"].join("\n")), []);
   });
 });

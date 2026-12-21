@@ -63,6 +63,10 @@ export interface ClaudeUi {
   rail?(chat: ChatState, where: Where): ReactNode;
   /** Small icons on a background job's row for where it works (its `paths`: Benhäus draws the apps and packages they're in). Nothing, and the row has none. */
   jobIcons?(job: ChatJob, chat: ChatState): ReactNode;
+  /** Voice mode's look for a background job: its colour (its dot around the orb, and the smoke's streaks while it runs) and an icon shown frosted inside the orb (Benhäus: the app it works in). Nothing, and the kit picks a colour. */
+  jobLook?(job: ChatJob, chat: ChatState): { color?: string; icon?: ReactNode } | undefined;
+  /** Voice mode's card under the orb for something Claude did, the app's way (Benhäus: context it loaded). Nothing leaves the kit's: images, files changed. */
+  glance?(item: Extract<ChatItem, { kind: "tool" }>): { label: string; sub?: string; icon?: ReactNode } | undefined;
   /** What @ in the box offers to tag, read as the menu opens. Given this, @ opens it and tagged names stand out in sent messages. */
   mentions?(): Mention[];
   /** The browser's voice that reads replies aloud (one of speechSynthesis.getVoices()' names) and how fast (1 is normal). Left out: a natural one in the page's language, a touch quick. */

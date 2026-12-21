@@ -80,6 +80,74 @@ export function parseClipSpec(spec: string): ClipSource {
   return { name, file, select: sel === undefined ? undefined : /^\d+$/.test(sel) ? Number(sel) : sel };
 }
 
+type Quat = [number, number, number, number];
+const qmul = (a: Quat, b: Quat): Quat => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+];
+const qinv = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
+const qrot = (q: Quat, v: number[]): number[] => {
+  const p = qmul(qmul(q, [v[0]!, v[1]!, v[2]!, 0]), qinv(q));
+  return [p[0], p[1], p[2]];
+};
+const parents = (json: Json): Map<number, number> => {
+  const out = new Map<number, number>();
+  (json.nodes as Json[]).forEach((n, i) => (n.children ?? []).forEach((c: number) => out.set(c, i)));
+  return out;
+};
+
+/**
+ * A clip whose bones hang under a parent node (the armature) turned or moved differently from the target's has the
+ * top bones' tracks re-expressed in the target parent's frame (local' = P_dst⁻¹ · P_src · local), so the world pose is
+ * the same. Meshy's animation-library files for quadrupeds come Z-up (armature +90° about X, the root bone −90°) while
+ * the rig and its walk/run are Y-up: merged as they were, the animal lay on its side half underground. Edits the
+ * clip's binary in place; returns the bones it re-expressed.
+ */
+function reframe(clip: Glb, anim: Json, base: Json, nodeByName: Map<string, number>): string[] {
+  const srcParent = parents(clip.json);
+  const dstParent = parents(base);
+  const animated = new Set<number>(anim.channels.map((ch: Json) => ch.target.node));
+  const done = new Set<number>();
+  const out: string[] = [];
+  const frame = (n: Json | undefined) => ({ r: (n?.rotation ?? [0, 0, 0, 1]) as Quat, t: (n?.translation ?? [0, 0, 0]) as number[] });
+  const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]!) < 1e-5);
+  for (const node of animated) {
+    const p = srcParent.get(node);
+    if (p !== undefined && animated.has(p)) continue; // a child of an animated bone is relative to it: unchanged
+    const name = clip.json.nodes[node].name;
+    const target = nodeByName.get(name);
+    if (target === undefined) continue;
+    const src = frame(p === undefined ? undefined : clip.json.nodes[p]);
+    const dp = dstParent.get(target);
+    const dst = frame(dp === undefined ? undefined : base.nodes[dp]);
+    if (near(src.r, dst.r) && near(src.t, dst.t)) continue;
+    const q = qmul(qinv(dst.r), src.r);
+    for (const ch of anim.channels) {
+      if (ch.target.node !== node) continue;
+      const ai = anim.samplers[ch.sampler].output;
+      if (done.has(ai)) continue;
+      done.add(ai);
+      const acc = clip.json.accessors[ai];
+      const view = clip.json.bufferViews[acc.bufferView];
+      const off = clip.bin.byteOffset + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+      if (ch.target.path === "rotation") {
+        const f = new Float32Array(clip.bin.buffer, off, acc.count * 4);
+        for (let i = 0; i < acc.count; i++) f.set(qmul(q, Array.from(f.subarray(i * 4, i * 4 + 4)) as Quat), i * 4);
+      } else if (ch.target.path === "translation") {
+        const f = new Float32Array(clip.bin.buffer, off, acc.count * 3);
+        for (let i = 0; i < acc.count; i++) {
+          const w = qrot(src.r, Array.from(f.subarray(i * 3, i * 3 + 3))).map((v, k) => v + src.t[k]! - dst.t[k]!);
+          f.set(qrot(qinv(dst.r), w), i * 3);
+        }
+      }
+    }
+    out.push(name);
+  }
+  return out;
+}
+
 /** Merge clips into a rigged GLB (in memory). `load` reads a clip file (default readGlb). */
 export function mergeClipsGlb(
   base: Glb,
@@ -104,6 +172,9 @@ export function mergeClipsGlb(
     const sel = c.select;
     const anim = sel === undefined ? anims[0] : typeof sel === "number" ? anims[sel] : anims.find((a) => a.name === sel);
     if (!anim) throw new Error(`${c.file}: no animation ${sel ?? ""} (has: ${anims.map((a) => a.name).join(", ")})`);
+    clip.bin = Buffer.from(clip.bin);
+    const reframed = reframe(clip, anim, j, nodeByName);
+    if (reframed.length) log(`clip ${c.name}: ${reframed.join(", ")} re-expressed in the rig's armature frame`);
     // Retarget: a clip made on ANOTHER rig (its Hips rest differs from the target's, e.g. the villager's clips on the
     // taller minotaur) keeps only its bone rotations plus the Hips track scaled by the rest heights' ratio. Its other
     // bones' translation/scale tracks are the source rig's bone lengths and would squash the target's skeleton into it.

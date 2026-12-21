@@ -3,7 +3,8 @@ import { useUi, type ClaudeUi } from "./context.js";
 import { Carousel, Thumb } from "./images.js";
 import { INLINE, isItalic, place, TASK, type List } from "./markdown.js";
 import { MarkupBlock } from "./markup.js";
-import { imageRun, mdSrc } from "./picks.js";
+import { AudioList } from "./audio.js";
+import { audioRun, imageRun, mdSrc } from "./picks.js";
 
 // Claude's markdown, as far as a chat needs it: code blocks with Copy (an
 // html or svg one drawn live), headings, lists (nested, task lists), quotes,
@@ -204,6 +205,14 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
       const rows = [line];
       while (i + 1 < lines.length && inTable(lines[i + 1])) rows.push(lines[++i]);
       out.push(<Table key={out.length} rows={rows} ui={ui} />);
+      continue;
+    }
+    // Lines of only audio (![what](clip.mp3) or [what](clip.mp3)): a player each, one under another.
+    const clips = audioRun(lines, i);
+    if (clips) {
+      flush();
+      out.push(<AudioList key={out.length} clips={clips.clips} />);
+      i = clips.end;
       continue;
     }
     // Two or more images in a row, blank lines between them or not: one carousel (picks.ts's imageRun). One stays a picture of its own.

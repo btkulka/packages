@@ -126,12 +126,14 @@ export function useAsync<T>(fn: () => Promise<T>, deps: readonly unknown[] = [],
   const fnRef = useLatest(fn);
   const seq = useRef(0);
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  // Set again on every mount: React's StrictMode unmounts and mounts once more in development, and a flag left
+  // false by that first cleanup would drop every answer.
+  useEffect(() => {
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const run = useCallback(async () => {
     const my = ++seq.current;
     setLoading(true);

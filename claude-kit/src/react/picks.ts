@@ -1,4 +1,4 @@
-import { pickWords } from "@btkulka/chat-blocks";
+import { isAudioRef, pickWords } from "@btkulka/chat-blocks";
 import type { ChatItem } from "../types.js";
 
 // Images in a row in a reply, as a carousel Ben picks from: which lines make
@@ -20,7 +20,8 @@ const MD_IMAGE = /!\[([^\]\n]*)\]\(([^)\n]+)\)/g;
 /** A markdown image's address: without <…> around it or a "title" after it. */
 export const mdSrc = (raw: string) => raw.trim().replace(/^<(.*)>$/, "$1").replace(/\s+"[^"]*"$/, "");
 /** The images a reply shows, outside its code blocks. */
-export const picsIn = (text: string): Pic[] => [...text.replace(/```[\s\S]*?```/g, "").matchAll(MD_IMAGE)].map((m) => ({ ref: mdSrc(m[2]), alt: m[1].trim() || undefined }));
+export const picsIn = (text: string): Pic[] =>
+  [...text.replace(/```[\s\S]*?```/g, "").matchAll(MD_IMAGE)].map((m) => ({ ref: mdSrc(m[2]), alt: m[1].trim() || undefined })).filter((p) => !isAudioRef(p.ref));
 
 /** A line that's only markdown images (one, or several with spaces between): its images. Never a table's row, so a pipe rules it out. */
 export function imageLine(line: string): Pic[] | undefined {
@@ -28,7 +29,41 @@ export function imageLine(line: string): Pic[] | undefined {
   if (!t.startsWith("![") || t.includes("|")) return undefined;
   const pics: Pic[] = [];
   const rest = t.replace(MD_IMAGE, (_, alt: string, src: string) => (pics.push({ ref: mdSrc(src), alt: alt.trim() || undefined }), " "));
-  return pics.length && !rest.trim() ? pics : undefined;
+  // A line with audio in it is audioLine's, not a picture.
+  return pics.length && !rest.trim() && !pics.some((p) => isAudioRef(p.ref)) ? pics : undefined;
+}
+
+const MD_LINK = /!?\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+
+/** A line that's only audio: markdown images or links to audio files (![soft chime](a.mp3), [clip](b.wav)), one or several. Never a table's row. */
+export function audioLine(line: string): Pic[] | undefined {
+  const t = line.trim();
+  if (!/^!?\[/.test(t) || t.includes("|")) return undefined;
+  const clips: Pic[] = [];
+  let other = false;
+  const rest = t.replace(MD_LINK, (_, alt: string, src: string) => {
+    const ref = mdSrc(src);
+    if (isAudioRef(ref)) clips.push({ ref, alt: alt.trim() || undefined });
+    else other = true;
+    return " ";
+  });
+  return clips.length && !other && !rest.trim() ? clips : undefined;
+}
+
+/** The audio lines from line `i` on, blank lines between them allowed: every clip, and the last line's index. One clip or several: each is a player. */
+export function audioRun(lines: readonly string[], i: number): { clips: Pic[]; end: number } | undefined {
+  const first = audioLine(lines[i] ?? "");
+  if (!first) return undefined;
+  const clips = [...first];
+  let end = i;
+  for (let j = i + 1; j < lines.length; j++) {
+    if (!lines[j].trim()) continue;
+    const more = audioLine(lines[j]);
+    if (!more) break;
+    clips.push(...more);
+    end = j;
+  }
+  return { clips, end };
 }
 
 /**

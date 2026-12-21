@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, answerFor, checkSpec, dayWords, expiredOutcome, isDisplayKind, outcomeOf, outcomeText, pickWords, readOutcome, settled, shownOutcome, type BlockSpec, type ChatBlock } from "./blocks.js";
+import { addDays, answerFor, checkSpec, dayWords, expiredOutcome, isAudioRef, isDisplayKind, outcomeOf, outcomeText, pickWords, readOutcome, settled, shownOutcome, type BlockSpec, type ChatBlock } from "./blocks.js";
 
 const pick: BlockSpec = checkSpec({ kind: "pick", title: "Which harbor?", props: { images: ["D:\\a.png", { ref: "D:\\b.png", alt: "the misty harbor" }, { path: "data:image/png;base64,AA", alt: "inline" }] } });
 
@@ -165,4 +165,18 @@ test("stats take tiles, bars and a heatmap, are only to look at, and refuse an a
   assert.throws(() => checkSpec({ kind: "stats", props: {} }), /tiles, bars or a heatmap/);
   assert.equal(dayWords("2027-01-01", 2026), "Fri Jan 1, 2027");
   assert.equal(addDays("2026-11-30", 2), "2026-12-02");
+});
+
+test("a pick can offer audio files, under `audio` or among its images, and answers the same way", () => {
+  const spec = checkSpec({ kind: "pick", props: { audio: [{ ref: "D:\sfx\a.mp3", alt: "soft" }, "D:\sfx\b.wav"] } });
+  assert.deepEqual(spec.props, { images: [{ ref: "D:\sfx\a.mp3", alt: "soft" }, { ref: "D:\sfx\b.wav" }] });
+  assert.equal(answerFor(spec, { value: 0 }).said, "Picked 1 of 2: soft (D:\sfx\a.mp3)");
+  const grouped = checkSpec({ kind: "pick", props: { groups: [{ label: "Lock", audio: ["l1.mp3", "l2.mp3"] }] } });
+  assert.deepEqual((grouped.props as { groups: { images: unknown[] }[] }).groups[0].images, [{ ref: "l1.mp3" }, { ref: "l2.mp3" }]);
+  assert.throws(() => checkSpec({ kind: "pick", props: { audio: [] } }), /audio: give at least one/);
+});
+
+test("isAudioRef goes by the file's ending, a query allowed", () => {
+  for (const ok of ["a.mp3", "D:/x/y.WAV", "https://x.test/a.ogg?v=2", "file:///c/a.m4a", "a.opus"]) assert.ok(isAudioRef(ok), ok);
+  for (const no of ["a.png", "mp3", "a.mp3.txt", "https://x.test/a"]) assert.ok(!isAudioRef(no), no);
 });

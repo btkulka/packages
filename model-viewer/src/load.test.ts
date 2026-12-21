@@ -6,29 +6,39 @@ import { setFiles, setParts } from "./sets.js";
 // Reading models without a GPU: the loaders and the counts run in Node (no textures here, which need a
 // browser to decode).
 
-/** A .glb holding one triangle with vertex colours, made by hand. */
-function triangleGlb(): ArrayBuffer {
+/** A .glb holding one triangle with vertex colours, made by hand; with a clip, it bobs up for 1.5 s ("bob"). */
+function triangleGlb(withClip = false): ArrayBuffer {
   const pos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 2, 0]);
   const col = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
-  const bin = new Uint8Array(pos.byteLength + col.byteLength);
-  bin.set(new Uint8Array(pos.buffer), 0);
-  bin.set(new Uint8Array(col.buffer), pos.byteLength);
-  const json = {
+  const times = new Float32Array([0, 1.5]);
+  const moves = new Float32Array([0, 0, 0, 0, 1, 0]);
+  const chunks = withClip ? [pos, col, times, moves] : [pos, col];
+  const bin = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  const views = chunks.map((c, i) => {
+    const byteOffset = chunks.slice(0, i).reduce((n, x) => n + x.byteLength, 0);
+    bin.set(new Uint8Array(c.buffer), byteOffset);
+    return { buffer: 0, byteOffset, byteLength: c.byteLength };
+  });
+  const json: Record<string, unknown> = {
     asset: { version: "2.0" },
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0 }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, COLOR_0: 1 } }] }],
     buffers: [{ byteLength: bin.byteLength }],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: pos.byteLength },
-      { buffer: 0, byteOffset: pos.byteLength, byteLength: col.byteLength },
-    ],
+    bufferViews: views,
     accessors: [
       { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 2, 0] },
       { bufferView: 1, componentType: 5126, count: 3, type: "VEC3" },
+      ...(withClip
+        ? [
+            { bufferView: 2, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1.5] },
+            { bufferView: 3, componentType: 5126, count: 2, type: "VEC3" },
+          ]
+        : []),
     ],
   };
+  if (withClip) json.animations = [{ name: "bob", samplers: [{ input: 2, output: 3 }], channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] }];
   let j = new TextEncoder().encode(JSON.stringify(json));
   const jl = Math.ceil(j.length / 4) * 4;
   const jp = new Uint8Array(jl).fill(0x20);
@@ -74,6 +84,15 @@ test("a .glb loads and counts its triangle, vertices and colours", async () => {
   assert.equal(m.stats.vertices, 3);
   assert.equal(m.stats.vertexColors, true);
   assert.deepEqual(m.stats.size.map((x) => Math.round(x)), [1, 2, 0]);
+  assert.deepEqual(m.stats.animations, []);
+  m.release();
+});
+
+test("a .glb's animation clips come with it, named, with their lengths", async () => {
+  const m = await loadModel(files("bob.glb", { "bob.glb": triangleGlb(true) }));
+  assert.deepEqual(m.stats.animations, [{ name: "bob", duration: 1.5 }]);
+  assert.equal(m.animations.length, 1);
+  assert.equal(m.stats.triangles, 1);
   m.release();
 });
 
@@ -83,6 +102,7 @@ test("an .obj counts quads as two triangles and gets a plain material without an
   assert.equal(m.stats.triangles, 2);
   assert.equal(m.stats.materials, 1);
   assert.equal(m.stats.vertexColors, false);
+  assert.deepEqual(m.stats.animations, []);
 });
 
 test("an .obj whose .mtl is missing still loads and says what's missing", async () => {

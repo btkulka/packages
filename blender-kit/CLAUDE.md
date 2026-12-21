@@ -25,3 +25,6 @@ out a blender adapter that can be used here instead." Starfall's /model-sprite p
 - Starfall depends on it (`file:../packages/blender-kit`); its `tools/model-sprite/{web-model,render,split-spin,
   tool-web}.py` and `merge-clips.mjs` are shims onto the kit. toejam not switched (README › For toejam).
 - `merge-rig.py` (Blender NLA merge) was not ported: it flattened clips to two keyframes; merge-clips replaces it.
+- Dec 20 2026: merge-clips re-expresses a clip's top-bone tracks when its armature node is turned or moved differently
+  from the rig's (Meshy's quadruped library clips are Z-up; Starfall's boars lay on their side in idle without it).
+  Files whose frames match are unchanged. Test added (16 tests: 15 + 1 live, passing).

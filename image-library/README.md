@@ -48,7 +48,8 @@ A `CollectionInfo` is `{ id, parentId, name, folder, note, count, total, path }`
 
 - `listCollections()`, `collection(id)`, `descendants(id)`.
 - `resolveCollection(ref)`: an id (`12`, `"#12"`), a path (`>` `›` or `/` between names), or a name that's unique. Otherwise it throws a `LibraryError` naming the candidates.
-- `createCollection({ name, parentId?, folder?, note? })`, `ensureCollectionPath(path)` (creates missing levels), `updateCollection(id, { name?, parentId?, folder?, note? })` (refuses to put a collection inside itself), `deleteCollection(id)` (everything below goes too; images stay).
+- `createCollection({ name, parentId?, folder?, note?, locked? })`, `ensureCollectionPath(path)` (creates missing levels), `updateCollection(id, { name?, parentId?, folder?, note?, locked? })` (refuses to put a collection inside itself), `deleteCollection(id)` (everything below goes too; images stay).
+- `setLockOpen(open | () => open)`: Benhäus's lock. A collection with `locked` (and every one below it, `underLock`), what's filed in any of them and every file under their folders are hidden from every read (collections, search, facets, find, tags, watches, info) until the app says the lock is open; closed is the default. Watched folders still bring files in and file them. `info().locked` counts the locked collections whatever the lock says (so a page can offer the password), `watchedFolders()` is every watch for the app's own file watching.
 - `fileImages(ids, collectionId, mode = "add" | "move" | "remove", fromId?)`. `move` takes them out of `fromId`, or out of every other collection.
 
 ### Images

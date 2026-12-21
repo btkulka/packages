@@ -145,4 +145,12 @@ export class Vad {
   reset() {
     this.stop("end");
   }
+
+  /** Someone's talking now (another Vad heard them start, over Claude's voice): from here it waits for them to stop. */
+  begin() {
+    this.speaking = true;
+    this.loud = 0;
+    this.quiet = 0;
+    this.length = 0;
+  }
 }

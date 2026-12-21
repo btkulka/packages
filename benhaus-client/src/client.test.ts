@@ -70,6 +70,13 @@ test("calendar create, update and delete go through calendar_event with its acti
   );
 });
 
+test("credentials.delete goes through delete_credential with the id", async () => {
+  const { f, seen } = fakeFetch(() => ok({ deleted: true, references: [] }));
+  const c = createBenhausClient({ discover: () => disc(), fetch: f });
+  assert.deepEqual(await c.credentials.delete("spotify/tidepool"), { deleted: true, references: [] });
+  assert.deepEqual(seen[0].body.params, { name: "delete_credential", arguments: { id: "spotify/tidepool" } });
+});
+
 test("a tool error throws kind tool and reads what Google needs", async () => {
   const { f } = fakeFetch(() => ok("Google signed x@y.com out of Benhäus. Sign in again in Settings › Accounts.", true));
   const c = createBenhausClient({ discover: () => disc(), fetch: f });

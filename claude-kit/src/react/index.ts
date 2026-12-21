@@ -29,11 +29,16 @@ export {
   useVoiceMode,
   phaseWord,
   VOICE_CONTEXT,
+  VoiceStage,
+  Orb,
   type VoicePick,
   type VoicePhase,
+  type VoiceMode,
   type SpeakState,
   type DictationState,
 } from "./voice.js";
+export { voiceCommand, type VoiceCommand } from "./commands.js";
+export { lettered, spokenPick, type Lettered, type LetteredOption } from "./lettered.js";
 export { BlockFrame, BlockRow, BlocksContext, blockComponent, registerBlock, type BlockComponent, type BlockProps } from "./blocks.js";
 export { pickText, picksIn } from "./picks.js";
 export { MenuButton } from "./menu.js";

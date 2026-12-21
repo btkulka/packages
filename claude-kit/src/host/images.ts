@@ -24,6 +24,18 @@ const TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
   ".avif": "image/avif",
 };
+/** Audio a chat plays (a reply's ![](clip.mp3), a pick block's audio): read through the same channel as images, so every screen, the phone's too, already has the way to it. */
+const AUDIO: Record<string, string> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".weba": "audio/webm",
+};
 const EXT: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp", "image/svg+xml": ".svg", "image/x-icon": ".ico", "image/avif": ".avif" };
 
 /** What Claude reads: the API takes these four. */
@@ -57,7 +69,7 @@ export interface ImageTools {
   resize(bytes: Buffer, to: { width: number; height: number }, as: "png" | "jpeg", quality?: number): Buffer;
 }
 
-const typeOfPath = (p: string) => TYPES[extname(p).toLowerCase()];
+const typeOfPath = (p: string) => TYPES[extname(p).toLowerCase()] ?? AUDIO[extname(p).toLowerCase()];
 
 export class ImageStore {
   constructor(
@@ -181,14 +193,14 @@ export class ImageStore {
       const res = await fetch(r, { signal: AbortSignal.timeout(20_000) });
       if (!res.ok) throw new Error(`${r} answered ${res.status}.`);
       const type = res.headers.get("content-type")?.split(";")[0].trim() ?? "";
-      if (!type.startsWith("image/")) throw new Error(`${r} isn't an image (${type || "no type"}).`);
+      if (!type.startsWith("image/") && !type.startsWith("audio/")) throw new Error(`${r} isn't an image or audio (${type || "no type"}).`);
       const bytes = Buffer.from(await res.arrayBuffer());
       const last = decodeURIComponent(new URL(r).pathname.split("/").pop() ?? "");
       return { bytes, type, name: extname(last) ? last : `image${EXT[type] ?? ".png"}` };
     }
     const path = /^file:/i.test(r) ? fileURLToPath(r) : isAbsolute(r) ? r : resolve(folder ?? homedir(), r);
     const type = typeOfPath(path);
-    if (!type) throw new Error(`${path} isn't an image file.`);
+    if (!type) throw new Error(`${path} isn't an image or audio file.`);
     if (!existsSync(path)) throw new Error(`${path} isn't there.`);
     if (statSync(path).size > MAX_READ_BYTES) throw new Error(`${path} is over 50 MB.`);
     return { bytes: readFileSync(path), type, name: basename(path) };

@@ -1,5 +1,6 @@
 import {
   SpotifyApiError,
+  SpotifyRateLimitError,
   base64,
   defaultFetch,
   errorFrom,
@@ -62,7 +63,7 @@ export interface SpotifyClientOptions extends SpotifyCredentials {
   tokenStore?: SpotifyTokenStore;
   /** How many 429s one call may wait out before failing. Default 5. */
   maxRateLimitRetries?: number;
-  /** Ceiling on a Retry-After wait. Default 60. */
+  /** The longest Retry-After waited out, seconds; a longer one fails at once with SpotifyRateLimitError. Default 60. */
   maxRetryAfterSeconds?: number;
   /** Pause between playlist pages, to stay clear of rate limits. Default 100. */
   pageDelayMs?: number;
@@ -120,6 +121,8 @@ export function createSpotifyClient(options: SpotifyClientOptions): SpotifyClien
 
   let token: SpotifyToken | null = null;
   let pending: Promise<SpotifyToken> | null = null;
+  /** A wait Spotify asked for that was too long to sit out: calls before it fail without a request. */
+  let blockedUntil = 0;
 
   const usable = (t: SpotifyToken | null | undefined): t is SpotifyToken =>
     !!t &&
@@ -200,6 +203,7 @@ export function createSpotifyClient(options: SpotifyClientOptions): SpotifyClien
     let refreshed = false;
     let rateLimited = 0;
     for (;;) {
+      if (Date.now() < blockedUntil) throw new SpotifyRateLimitError(blockedUntil);
       const t = await getToken();
       const r = await send(fetchImpl, url, { headers: { Authorization: `Bearer ${t.accessToken}` } }, timeoutMs);
       if (r.res.ok) return r.json as T;
@@ -208,10 +212,15 @@ export function createSpotifyClient(options: SpotifyClientOptions): SpotifyClien
         clearToken();
         continue;
       }
-      if (r.res.status === 429 && rateLimited < maxRateLimitRetries) {
-        rateLimited++;
-        await sleep(retryAfterSeconds(r.res, 2, maxRetryAfterSeconds) * 1000);
-        continue;
+      if (r.res.status === 429) {
+        const wait = retryAfterSeconds(r.res, 2);
+        if (wait <= maxRetryAfterSeconds && rateLimited < maxRateLimitRetries) {
+          rateLimited++;
+          await sleep(wait * 1000);
+          continue;
+        }
+        blockedUntil = Date.now() + wait * 1000;
+        throw new SpotifyRateLimitError(blockedUntil, r.json ?? r.text);
       }
       throw errorFrom("Spotify API error", r);
     }
@@ -364,7 +373,8 @@ export function createSpotifyClient(options: SpotifyClientOptions): SpotifyClien
   };
 }
 
-function buildUrl(path: string, query?: Record<string, QueryValue>): string {
+/** A Web API URL from a path relative to /v1 (or a full https URL) and a query; empty values are left out. */
+export function buildUrl(path: string, query?: Record<string, QueryValue>): string {
   const base = /^https?:\/\//i.test(path) ? path : `${SPOTIFY_API_URL}${path.startsWith("/") ? "" : "/"}${path}`;
   if (!query) return base;
   const params = new URLSearchParams();

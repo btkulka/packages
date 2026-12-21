@@ -10,6 +10,7 @@ import type {
   DeleteEventResult,
   UpdateEventInput,
   CredentialEnvResult,
+  CredentialDeleteResult,
   CredentialSummary,
   CredentialsList,
   CredentialValues,
@@ -106,6 +107,8 @@ export interface BenhausClient {
     env(o: { app: string }, opts?: CallOptions): Promise<CredentialEnvResult>;
     list(opts?: CallOptions): Promise<CredentialsList>;
     set(o: SetCredentialInput, opts?: CallOptions): Promise<CredentialSummary>;
+    /** Deletes one credential (only when Ben asked: a button he pressed, a request he made). `deleted` false: there was none. */
+    delete(id: string, opts?: CallOptions): Promise<CredentialDeleteResult>;
   };
 }
 
@@ -363,6 +366,7 @@ export function createBenhausClient(options: BenhausClientOptions = {}): Benhaus
       env: async (o, opts) => (await post<CredentialEnvResult>("/credentials/env", { app: o.app }, opts)) ?? { env: {}, missing: [] },
       list: (opts) => call<CredentialsList>("list_credentials", {}, opts),
       set: (o, opts) => call<CredentialSummary>("set_credential", clean({ ...o }), opts),
+      delete: (id, opts) => call<CredentialDeleteResult>("delete_credential", { id }, opts),
     },
   };
 }

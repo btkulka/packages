@@ -37,6 +37,35 @@ export class SpotifyApiError extends Error {
 }
 
 /**
+ * Spotify asked the app to wait longer than it waits out (a Retry-After over maxRetryAfterSeconds, or the 429s ran
+ * out), or a call came before that wait was over, and then nothing was sent. `until` is when Spotify takes calls
+ * again (epoch ms). Calling before then only keeps the app rate limited.
+ */
+export class SpotifyRateLimitError extends SpotifyApiError {
+  /** When Spotify takes calls again, epoch ms. */
+  readonly until: number;
+  constructor(until: number, body?: unknown) {
+    super(429, `Spotify asked to wait ${waitWords(until - Date.now())} before the next call (rate limited).`, body);
+    this.name = "SpotifyRateLimitError";
+    this.until = until;
+  }
+}
+
+/** True for a SpotifyRateLimitError: wait until `err.until` before calling Spotify again. */
+export function isSpotifyRateLimitError(err: unknown): err is SpotifyRateLimitError {
+  return err instanceof SpotifyRateLimitError;
+}
+
+/** "40 s", "12 min", "3 h 5 min". */
+function waitWords(ms: number): string {
+  const s = Math.max(1, Math.ceil(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.ceil(s / 60);
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
+/**
  * Wraps the global fetch in a closure. Storing `globalThis.fetch` on an object and
  * calling it as a method throws "Illegal invocation" in browsers.
  */
@@ -113,7 +142,7 @@ function providerMessage({ res, text, json }: SendResult): string {
 }
 
 /** Seconds to wait from a Retry-After header (delta-seconds or an HTTP date), capped. */
-export function retryAfterSeconds(res: FetchLikeResponse, fallback: number, cap: number): number {
+export function retryAfterSeconds(res: FetchLikeResponse, fallback: number, cap: number = Infinity): number {
   const raw = res.headers?.get?.("retry-after");
   let secs = fallback;
   if (raw != null && raw.trim() !== "") {
@@ -133,7 +162,11 @@ export function sleep(ms: number): Promise<void> {
 
 /** UTF-8 safe base64 without Buffer or btoa, so it behaves the same in Node and browsers. */
 export function base64(input: string): string {
-  const bytes = new TextEncoder().encode(input);
+  return base64Bytes(new TextEncoder().encode(input));
+}
+
+/** Standard base64 (with padding) of raw bytes. */
+export function base64Bytes(bytes: Uint8Array): string {
   const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   let out = "";
   for (let i = 0; i < bytes.length; i += 3) {

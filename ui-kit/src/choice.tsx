@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cx, useResize } from "./hooks.js";
 import { haptic } from "./motion.js";
 
@@ -66,6 +66,19 @@ export function Segmented<T extends string | number>({ value, options, onChange,
   const labels = options.map((o) => `${o.value}:${typeof o.label === "string" ? o.label : ""}:${o.count ?? ""}`).join("|");
   useLayoutEffect(measure, [value, labels, measure]);
   useResize(wrap, measure);
+  // A web font that arrives after the first paint widens the labels without resizing the control: place the
+  // thumb again once fonts have loaded.
+  useEffect(() => {
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    if (!fonts) return;
+    let live = true;
+    void fonts.ready.then(() => live && measure());
+    fonts.addEventListener?.("loadingdone", measure);
+    return () => {
+      live = false;
+      fonts.removeEventListener?.("loadingdone", measure);
+    };
+  }, [measure]);
   useLayoutEffect(() => {
     // Slide only after the first placement, so it doesn't fly in from the left on load.
     const id = requestAnimationFrame(() => setReady(true));

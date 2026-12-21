@@ -140,6 +140,12 @@ keyframes — a T-pose in three.js — which is why this doesn't use Blender.)
   clips on a taller minotaur) keeps only its bone rotations plus the Hips track, scaled by the rest heights' ratio;
   its other translation/scale tracks are the other rig's bone lengths and would squash this skeleton into it.
 
+- **A clip under a differently turned armature** (Meshy's animation-library files for quadrupeds come Z-up: armature
+  +90° about X, root −90°, while the rig and its walk/run are Y-up) has its top bones' tracks re-expressed in the
+  rig's armature frame (local' = P_rig⁻¹ · P_clip · local), so the animal stays on its feet. Logged as `clip <name>:
+  root re-expressed in the rig's armature frame`. `--inplace` looks for a bone named `Hips`; the quadruped rig's is
+  `hips` (its clips don't drift).
+
 Prints `clip <name>: N channels, K keyframes` per clip (and the retarget / in-place lines) and `wrote <out> (X MB bin)`.
 API: `mergeClips(rigged, out, clips, { inplace, log })`, `mergeClipsGlb(glb, clips, o, load)` in memory,
 `parseClipSpec("chop=file.glb#name")`, `parseGlb` / `readGlb` / `encodeGlb`.

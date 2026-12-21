@@ -1,7 +1,7 @@
 {
   "name": "@btkulka/spotify-client",
-  "version": "0.2.0",
-  "description": "Spotify Web API over the client-credentials flow: a cached token (memory, or a store the app hands in), 401 refresh and 429 Retry-After handling, and only the calls Ben's apps make: search (flattened per kind: tracks, albums, artists, playlists, podcasts, episodes), lookups by ID, artist, albums in batches of 20, public playlist tracks, and Spotify URL/URI/ID parsing. Also a framework-free search box (./search, ./search.css) that picks any of those kinds with filter chips, so nobody pastes links. Runs in Node and in the browser (global fetch, no node:* imports, no Buffer). No runtime dependencies.",
+  "version": "0.3.0",
+  "description": "Spotify Web API for Ben's apps. The client-credentials flow (a cached token in memory or a store the app hands in, 401 refresh and 429 Retry-After handling) for public data: search (flattened per kind: tracks, albums, artists, playlists, podcasts, episodes), lookups by ID, artist, albums in batches of 20, public playlist tracks, and Spotify URL/URI/ID parsing. And user login with PKCE (authorize URL, code exchange, refresh with rotation, tokens in a store the app hands in) for the user's own library: liked songs, their playlists and a playlist's items with when each was added, making a playlist, adding and removing items, liking and unliking songs, and artists and tracks in batches, on the endpoints Spotify's Personal tier serves since 2026. Also a framework-free search box (./search, ./search.css) that picks any of those kinds with filter chips, so nobody pastes links. Runs in Node and in the browser (global fetch, WebCrypto, no node:* imports, no Buffer). No runtime dependencies.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/btkulka/packages.git",

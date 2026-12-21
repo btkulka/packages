@@ -18,7 +18,11 @@ export type BuiltInKind = (typeof BUILT_IN)[number];
 export const DISPLAY_KINDS: readonly string[] = ["stats"];
 export const isDisplayKind = (kind: string) => DISPLAY_KINDS.includes(kind);
 
-/** An image to pick: a path, file:, data: or http(s) address, or a kept image's id. */
+/** Audio files a pick can offer (and a reply can play): by the end of the path or address, a query after it allowed. */
+const AUDIO_REF = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba)(\?[^\s)]*)?$/i;
+export const isAudioRef = (ref: string) => AUDIO_REF.test(ref.trim());
+
+/** An image (or audio file) to pick: a path, file:, data: or http(s) address, or a kept image's id. */
 export interface PickImage {
   ref: string;
   /** What it is: its caption, and what the answer calls it. */
@@ -40,6 +44,8 @@ export interface PickGroup {
  */
 export interface PickProps {
   images?: PickImage[];
+  /** The same list under another name, for audio files (.mp3, .wav…): each draws as a player with its Pick. An image list may mix them in. */
+  audio?: PickImage[];
   groups?: PickGroup[];
   /** Several may be picked (answered as a list). For groups, every group's default. */
   multi?: boolean;
@@ -251,7 +257,7 @@ function list(v: unknown, what: string, max: number): unknown[] {
 function image(v: unknown, i: number): PickImage {
   if (typeof v === "string" && v.trim()) return { ref: v.trim() };
   const ref = isObj(v) ? str(v.ref) ?? str(v.path) ?? str(v.src) ?? str(v.url) : undefined;
-  if (!ref || !isObj(v)) throw new Error(`images[${i}]: needs a ref (a path, an address or an image id).`);
+  if (!ref || !isObj(v)) throw new Error(`images[${i}]: needs a ref (a path, an address or an image id; audio: a file path or address).`);
   return { ref, alt: str(v.alt) ?? str(v.caption), name: str(v.name) };
 }
 
@@ -390,10 +396,10 @@ export function checkProps(kind: string, props: unknown): Record<string, unknown
   switch (kind) {
     case "pick": {
       const multi = p.multi === true || undefined;
-      if (p.groups === undefined) return drop({ images: list(p.images, "images", MAX_IMAGES).map(image).map(drop), multi });
+      if (p.groups === undefined) return drop({ images: list(p.images ?? p.audio, p.images === undefined && p.audio !== undefined ? "audio" : "images", MAX_IMAGES).map(image).map(drop), multi });
       const groups = list(p.groups, "groups", MAX_GROUPS).map((g, i) => {
         if (!isObj(g)) throw new Error(`groups[${i}]: needs a label and images.`);
-        return drop({ label: str(g.label) ?? str(g.title) ?? `Group ${i + 1}`, images: list(g.images, `groups[${i}].images`, MAX_IMAGES).map(image).map(drop), multi: g.multi === true ? true : g.multi === false ? undefined : multi });
+        return drop({ label: str(g.label) ?? str(g.title) ?? `Group ${i + 1}`, images: list(g.images ?? g.audio, `groups[${i}].images`, MAX_IMAGES).map(image).map(drop), multi: g.multi === true ? true : g.multi === false ? undefined : multi });
       });
       return { groups };
     }

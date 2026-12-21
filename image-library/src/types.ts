@@ -14,6 +14,13 @@ export interface CollectionInfo {
   total: number;
   /** "toejam › Money Warehouse › Concept art". */
   path: string;
+  /**
+   * Behind Benhäus's lock, set on this one: while the lock is closed, it, everything below it, what's filed
+   * in any of them and every file under their folders are hidden (Library.setLockOpen).
+   */
+  locked: boolean;
+  /** A collection above it is locked, so it's behind the lock too. */
+  underLock: boolean;
 }
 
 /** What the gemini-image CLI writes beside an image as <name>.json. */
@@ -295,6 +302,10 @@ export interface LibraryInfo {
   tags: number;
   watches: number;
   models: string[];
+  /** Collections locked behind Benhäus's lock, counted whatever it says (so a page can offer to unlock; nothing about them). */
+  locked: number;
+  /** Whether the lock is open, as the app told the library (setLockOpen). */
+  lockOpen: boolean;
 }
 
 /** A side list a change moved: listTags, listCollections, listWatches, or info()'s counts. */

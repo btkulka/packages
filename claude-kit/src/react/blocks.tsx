@@ -11,6 +11,7 @@ import {
   isOther,
   isRpc,
   signed,
+  isAudioRef,
   styleVariables,
   tidyNumber,
   timeWords,
@@ -36,6 +37,7 @@ import {
 import type { AppPage, ChatBlock, ChatItem, RawAnswer } from "../types.js";
 import { asBytes } from "../bytes.js";
 import { useTransport, useUi } from "./context.js";
+import { AudioRows } from "./audio.js";
 import { CarouselView, PicsContext } from "./images.js";
 
 // Embedded blocks in a conversation (@btkulka/chat-blocks): something Claude
@@ -198,7 +200,11 @@ function PickBlock({ block, live, answer }: BlockProps) {
               <span className="cb-hint">{picks[gi].length ? (g.multi ? `${picks[gi].length} picked` : `#${picks[gi][0] + 1}`) : live ? (g.multi ? "pick any" : "pick one") : "skipped"}</span>
             </div>
           )}
-          <CarouselView pics={g.images.map((x) => ({ ref: x.ref, alt: x.alt, name: x.name }))} picked={picks[gi]} onPick={live && !sending ? (i) => choose(gi, i) : undefined} toggle={!instant} label={g.label || undefined} />
+          {g.images.length > 0 && g.images.every((x) => isAudioRef(x.ref)) ? (
+            <AudioRows pics={g.images.map((x) => ({ ref: x.ref, alt: x.alt, name: x.name }))} picked={picks[gi]} onPick={live && !sending ? (i) => choose(gi, i) : undefined} toggle={!instant} label={g.label || undefined} />
+          ) : (
+            <CarouselView pics={g.images.map((x) => ({ ref: x.ref, alt: x.alt, name: x.name }))} picked={picks[gi]} onPick={live && !sending ? (i) => choose(gi, i) : undefined} toggle={!instant} label={g.label || undefined} />
+          )}
         </div>
       ))}
     </BlockFrame>

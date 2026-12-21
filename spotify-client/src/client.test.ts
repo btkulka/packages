@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSpotifyClient, SpotifyApiError, type FetchLike, type FetchLikeInit, type SpotifyToken } from "./index.js";
+import { createSpotifyClient, SpotifyApiError, isSpotifyRateLimitError, type FetchLike, type FetchLikeInit, type SpotifyToken } from "./index.js";
 
 type Route = [match: string, status: number, body: unknown, headers?: Record<string, string>];
 
@@ -157,6 +157,15 @@ test("429 waits out Retry-After, then gives up after maxRateLimitRetries", async
   const c2 = createSpotifyClient({ ...creds, fetch: always.fetch, maxRateLimitRetries: 2 });
   await assert.rejects(c2.getArtist("a"), (e: unknown) => e instanceof SpotifyApiError && e.status === 429);
   assert.equal(always.calls.filter((x) => x.url.includes("/artists/")).length, 3);
+});
+
+test("a Retry-After longer than maxRetryAfterSeconds fails at once, and calls until then send nothing", async () => {
+  const s = stub([TOKEN, ["/v1/artists/", 429, { error: { status: 429, message: "API rate limit exceeded" } }, { "Retry-After": "7200" }]]);
+  const c = createSpotifyClient({ ...creds, fetch: s.fetch });
+  const before = Date.now();
+  await assert.rejects(c.getArtist("a"), (e: unknown) => isSpotifyRateLimitError(e) && e.until >= before + 7200_000 && /2 h/.test(e.message));
+  await assert.rejects(c.getArtist("b"), (e: unknown) => isSpotifyRateLimitError(e));
+  assert.equal(s.calls.filter((x) => x.url.includes("/artists/")).length, 1);
 });
 
 test("stubs without headers or json() work (nhi-dashboard's test style)", async () => {

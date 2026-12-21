@@ -12,7 +12,7 @@ import { picksIn, picsIn } from "./picks.js";
 import { ChevronDown, FileIcon, HistoryIcon, SendIcon, SkillIcon, StopIcon, XIcon, type MenuItem } from "./primitives.js";
 import { PathButton, PlainText, Prose } from "./prose.js";
 import { asSent, chipState, forgetChips, goingWith, markSent, toggleChip, useChipStates, useScreenContext } from "./screen.js";
-import { canSpeak, Level, MicIcon, micReachable, phaseWord, speaker, SpeakerIcon, TalkIcon, useDictation, useSpeaking, useVoiceMode, VOICE_CONTEXT } from "./voice.js";
+import { canSpeak, Level, MicIcon, micReachable, phaseWord, speaker, SpeakerIcon, StageIcon, TalkIcon, useDictation, useSpeaking, useVoiceMode, VOICE_CONTEXT, VoiceStage } from "./voice.js";
 
 // One chat: its conversation (what's said, each tool call, asks, blocks to
 // answer), the reply being written, and the box to write in, with images and
@@ -833,18 +833,24 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
   const voiceCan = useClaude((s) => s.chats?.voice);
   const canListen = Boolean(voiceCan?.listen && t.transcribe && ui.mic !== false && micReachable());
   const dictation = useDictation({ transport: t, chat: chat.id, onText: (words) => insertWords(words), onError: (m) => ui.toast(m) });
+  // What Claude's at while it works, in plain words, for voice mode to say when it's been quiet a while.
+  const runningTool = chat.status === "working" ? chat.items.findLast((it) => it.kind === "tool" && it.state === "running") : undefined;
+  const doing = runningTool?.kind === "tool" ? plainly(runningTool.name, runningTool.detail) : undefined;
   const voice = useVoiceMode({
     transport: t,
     chat,
-    send: (words) => {
+    send: (words, extra = []) => {
       pinned.current = true;
-      return deliver({ text: words, pics: [], files: [] }, [VOICE_CONTEXT]);
+      return deliver({ text: words, pics: [], files: [] }, [VOICE_CONTEXT, ...extra]);
     },
     hostSpeaks: Boolean(voiceCan?.speak),
     voice: ui.voice,
+    doing,
     onError: (m) => ui.toast(m),
   });
   const talking = voice.phase !== "off";
+  // Voice mode on its stage (the orb, over the chat), or the chat with voice mode in a band over the box.
+  const [voiceStage, setVoiceStage] = useState(true);
   const recording = dictation.state === "recording";
   // The mic button held (a hold talks until let go) or clicked (talks until clicked again).
   const press = useRef<{ at: number; started: boolean } | undefined>(undefined);
@@ -1086,6 +1092,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     if (!ready) return;
     pinned.current = true;
     const sending = { text, pics, files };
+    // On a phone the keyboard goes down once it's sent, so the answer has the screen.
+    if (ui.phone) input.current?.blur();
     setText("");
     setPics([]);
     setFiles([]);
@@ -1151,7 +1159,7 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     )}
     {canListen && (
       <Tooltip label={talking ? "End voice mode" : `Talk with ${name}`} sub={talking ? undefined : "Hands-free: say something, hear the reply, carry on"}>
-        <button type="button" className={`ck-iconbtn ck-talk${talking ? " is-live" : ""}`} aria-label={talking ? "End voice mode" : `Talk with ${name}`} aria-pressed={talking} disabled={recording} onClick={() => (talking ? voice.end() : void voice.start())}>
+        <button type="button" className={`ck-iconbtn ck-talk${talking ? " is-live" : ""}`} aria-label={talking ? "End voice mode" : `Talk with ${name}`} aria-pressed={talking} disabled={recording} onClick={() => (talking ? voice.end() : (setVoiceStage(true), void voice.start()))}>
           <TalkIcon />
         </button>
       </Tooltip>
@@ -1186,8 +1194,8 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     </>
   );
   // On a phone the composer is one box: the words, and under them Attach, the mode as one chip (its menu the choice,
-  // each mode with what it does, since five words across leave no room) and a round Send. Send and Stop are pressed
-  // without taking the focus, so the keyboard stays up for the next message.
+  // each mode with what it does, since five words across leave no room) and a round Send. Stop is pressed without
+  // taking the focus, so the keyboard stays up; Send puts it down (send, above).
   const sendRow = ui.phone ? (
     <div className="ck-row ck-send">
       {attachButtons}
@@ -1329,25 +1337,24 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
 
       <footer className={ui.phone ? "ck-foot is-phone" : "ck-foot"}>
         {chat.jobs && chat.jobs.length > 0 && <JobsBar jobs={chat.jobs} chat={chat} />}
-        {talking && (
-          <div className={`ck-voiceband is-${voice.phase}`} role="status" aria-live="polite">
-            <Level level={voice.level} className={voice.phase === "hearing" ? "is-hot" : voice.phase === "listening" ? "" : "is-idle"} />
-            <span className="ck-voiceword">{phaseWord(voice.phase, chat)}</span>
+        {talking && !voiceStage && (
+          <div className={`ck-voiceband is-${voice.phase}${voice.muted ? " is-muted" : ""}`} role="status" aria-live="polite">
+            <Level level={voice.level} className={voice.muted ? "is-idle" : voice.phase === "hearing" ? "is-hot" : voice.phase === "listening" || voice.phase === "held" ? "" : "is-idle"} />
+            <span className="ck-voiceword">{phaseWord(voice.phase, chat, voice.muted, doing)}</span>
             <span className="ck-grow" />
             {voice.phase === "speaking" && (
               <button type="button" className="ck-chip" onClick={voice.skip}>
                 Skip
               </button>
             )}
-            {voice.phase === "paused" ? (
-              <button type="button" className="ck-chip" onClick={voice.resume}>
-                Resume
+            <button type="button" className="ck-chip" aria-pressed={voice.muted} onClick={voice.toggleMute}>
+              {voice.muted ? "Unmute" : "Mute"}
+            </button>
+            <Tooltip label="Back to voice">
+              <button type="button" className="ck-iconbtn" aria-label="Back to voice" onClick={() => setVoiceStage(true)}>
+                <StageIcon />
               </button>
-            ) : (
-              <button type="button" className="ck-chip" onClick={voice.pause}>
-                Pause
-              </button>
-            )}
+            </Tooltip>
             <button type="button" className="ck-chip ck-voiceend" onClick={voice.end}>
               End
             </button>
@@ -1515,6 +1522,11 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
         {hint && !ui.phone && <span className="ck-caption ck-ink3">{hint}</span>}
       </footer>
 
+      {talking && voiceStage && (
+        <PicsContext.Provider value={pictures}>
+          <VoiceStage voice={voice} chat={chat} doing={doing} onChat={() => setVoiceStage(false)} />
+        </PicsContext.Provider>
+      )}
       {dropping && <div className="ck-drop">Drop images or files to attach them</div>}
       {camera && (
         <CameraBox

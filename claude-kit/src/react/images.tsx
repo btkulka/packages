@@ -66,7 +66,7 @@ function release(key: string) {
   }
 }
 
-function useImageUrl(ref: string, folder?: string, size?: Size) {
+export function useImageUrl(ref: string, folder?: string, size?: Size) {
   const t = useTransport();
   const { errorText } = useUi();
   const [state, setState] = useState<{ url?: string; error?: string }>(() => (direct(ref) ? { url: ref } : {}));
@@ -83,6 +83,31 @@ function useImageUrl(ref: string, folder?: string, size?: Size) {
       release(key);
     };
   }, [ref, folder, size]);
+  return state;
+}
+
+/**
+ * An audio file's object URL, read through the host the way an image is (host/images.ts reads audio too), but only
+ * once `want` is true: a chat full of clips reads none until one is played. Nothing is drawn straight from an address.
+ */
+export function useAudioUrl(ref: string, folder: string | undefined, want: boolean) {
+  const t = useTransport();
+  const { errorText } = useUi();
+  const [state, setState] = useState<{ url?: string; error?: string }>({});
+  useEffect(() => {
+    if (!want) return;
+    if (/^blob:/i.test(ref)) return void setState({ url: ref });
+    let live = true;
+    const { key, url } = acquire(t, ref, folder);
+    url.then(
+      (u) => live && setState({ url: u }),
+      (e) => live && setState({ error: errorText(e) }),
+    );
+    return () => {
+      live = false;
+      release(key);
+    };
+  }, [ref, folder, want]);
   return state;
 }
 
