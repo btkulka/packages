@@ -3,14 +3,14 @@
 // name the file was sent under.
 
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { posix } from "node:path";
 import type { SqliteHandle } from "@btkulka/sqlite-store";
 import { attachmentName } from "./conversations.js";
 
-/** A path as Messages wrote it, with its `~` made the home folder. */
+/** A path as Messages wrote it, with its `~` made the home folder. A macOS path, so `/` on any platform. */
 export function expandHome(path: string, home: string = homedir()): string {
   if (path === "~") return home;
-  return path.startsWith("~/") ? join(home, path.slice(2)) : path;
+  return path.startsWith("~/") ? posix.join(home, path.slice(2)) : path;
 }
 
 export interface AttachmentFile {

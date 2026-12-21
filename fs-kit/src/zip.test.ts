@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { zipCommand, zipFolder, zippedFile } from "./zip.js";
 
 const hasZip = (() => {
   try {
-    execFileSync(process.platform === "win32" ? "tar.exe" : "zip", [process.platform === "win32" ? "--version" : "-v"], { stdio: "ignore" });
+    execFileSync(process.platform === "win32" ? zipCommand("x.zip", "x").cmd : "zip", [process.platform === "win32" ? "--version" : "-v"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -28,7 +28,7 @@ function folder(t: { after: (fn: () => void) => void }) {
 
 test("zipCommand: the folder by name, media stored, Finder's litter left out", () => {
   assert.deepEqual(zipCommand("/x/out.zip", "Jane", ["jpg", ".mov"], "darwin"), { cmd: "zip", args: ["-r", "-X", "-n", ".jpg:.mov", "/x/out.zip", "Jane", "-x", "*.DS_Store"] });
-  assert.deepEqual(zipCommand("C:\\x\\out.zip", "Jane", [], "win32"), { cmd: "tar.exe", args: ["-a", "-c", "-v", "-f", "C:\\x\\out.zip", "Jane"] });
+  assert.deepEqual(zipCommand("C:\\x\\out.zip", "Jane", [], "win32"), { cmd: win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), args: ["-a", "-c", "-v", "--exclude", ".DS_Store", "-f", "C:\\x\\out.zip", "Jane"] });
 });
 
 test("zippedFile counts files, not folders", () => {
@@ -47,7 +47,8 @@ test("zipFolder writes the archive and counts what went in", { skip: hasZip ? fa
   assert.equal(result.path, out);
   assert.equal(result.files, 2);
   assert.deepEqual(seen, [1, 2]);
-  assert.ok(result.bytes > 4096 && existsSync(out));
+  // The photo is stored, so the archive outweighs it; bsdtar on Windows deflates everything.
+  assert.ok(result.bytes > (process.platform === "win32" ? 0 : 4096) && existsSync(out));
   if (process.platform !== "win32") {
     const listing = execFileSync("unzip", ["-l", out], { encoding: "utf8" });
     assert.match(listing, /Jane Doe - 2026-12-18 \(JSON\)\/messages\.json/);

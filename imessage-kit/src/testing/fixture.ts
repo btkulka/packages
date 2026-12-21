@@ -171,6 +171,13 @@ export interface Fixture {
   db: DatabaseSync;
 }
 
+// Folders Windows wouldn't remove yet. A test's own handles close in after hooks registered after the
+// fixture's, so on Windows (which won't delete an open file) the folder goes at exit instead.
+const leftovers: string[] = [];
+process.once("exit", () => {
+  for (const dir of leftovers) rmSync(dir, { recursive: true, force: true });
+});
+
 export function fixture(t: { after(fn: () => void): void }): Fixture {
   const dir = mkdtempSync(join(tmpdir(), "imessage-kit-test-"));
   const path = writeFixture(join(dir, "chat.db"));
@@ -181,7 +188,12 @@ export function fixture(t: { after(fn: () => void): void }): Fixture {
     } catch {
       // already closed
     }
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EBUSY" && (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+      leftovers.push(dir);
+    }
   });
   return { dir, path, file: (...parts) => join(dir, ...parts), db };
 }

@@ -5,7 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import { lineSplitter } from "./lines.js";
 
 /** Extensions stored without compression by default: they are compressed already. */
@@ -36,7 +36,9 @@ export interface ZipFolderResult {
 
 /** The command that zips `name` (a folder in the working folder) into `zipPath`. Pure. */
 export function zipCommand(zipPath: string, name: string, store: readonly string[] = STORED_EXTENSIONS, platform: NodeJS.Platform = process.platform): { cmd: string; args: string[] } {
-  if (platform === "win32") return { cmd: "tar.exe", args: ["-a", "-c", "-v", "-f", zipPath, name] };
+  // Windows' own bsdtar by its full path: a bare tar.exe finds Git's GNU tar first when Git's tools are on PATH,
+  // and that one can't write a zip (and reads "C:" as a remote host).
+  if (platform === "win32") return { cmd: win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), args: ["-a", "-c", "-v", "--exclude", ".DS_Store", "-f", zipPath, name] };
   const args = ["-r", "-X"];
   if (store.length) args.push("-n", store.map((e) => `.${e.replace(/^\./, "")}`).join(":"));
   args.push(zipPath, name, "-x", "*.DS_Store");
@@ -69,12 +71,16 @@ export function zipFolder(dir: string, zipPath: string, o: ZipFolderOptions = {}
     const child = spawn(cmd, args, { cwd: dirname(folder), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let files = 0;
     const said: string[] = [];
+    // bsdtar lists a folder without the trailing slash zip gives it, so on Windows it takes a look.
+    const isFolder = (file: string) => process.platform === "win32" && statSync(join(dirname(folder), file), { throwIfNoEntry: false })?.isDirectory() === true;
     const read = (stream: NodeJS.ReadableStream) => {
       const split = lineSplitter();
       const take = (lines: string[]) => {
         for (const line of lines) {
-          if (zippedFile(line)) o.onProgress?.(++files);
-          else if (line.trim()) said.push(line.trim());
+          const file = zippedFile(line);
+          if (file) {
+            if (!isFolder(file)) o.onProgress?.(++files);
+          } else if (line.trim()) said.push(line.trim());
         }
       };
       stream.setEncoding("utf8");
