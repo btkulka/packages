@@ -1,0 +1,59 @@
+{
+  "name": "@btkulka/contacts-plugin",
+  "version": "0.1.0",
+  "description": "The base for an app's plug-in in Benhäus's Contacts (on @btkulka/benhaus-plugin): the app keeps its own data on each contact it links and hands Contacts a view to draw it with in the contact's \"In your apps\"; edits made there come back to the app. The view's side (connectContacts, in ./runtime), the app's side (planAppData for its sync pass, registering the plug-in) and the types they share.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "contacts-plugin"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/esm/runtime.d.ts",
+      "import": "./dist/esm/runtime.js",
+      "require": "./dist/cjs/runtime.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "runtime": [
+        "dist/esm/runtime.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/benhaus-client": "file:../benhaus-client",
+    "@btkulka/benhaus-plugin": "file:../benhaus-plugin"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

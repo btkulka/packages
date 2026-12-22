@@ -1,0 +1,70 @@
+/* @btkulka/benhaus-plugin: a plug-in page's base, after chat-blocks' page.css (which maps the host's style variables
+   to --ck-*). A plug-in sits inside a card the host draws, so the page itself is transparent and unpadded. */
+
+html,
+body {
+  background: transparent;
+  margin: 0;
+}
+body {
+  padding: 0;
+  color: var(--ck-ink);
+  font: 13px/1.45 var(--ck-font, system-ui, sans-serif);
+}
+.bp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bp-muted {
+  color: var(--ck-ink-2);
+}
+.bp-faint {
+  color: var(--ck-ink-3);
+}
+.bp-btn {
+  font: inherit;
+  color: var(--ck-ink);
+  background: var(--ck-surface-3);
+  border: 1px solid var(--ck-stroke-strong);
+  border-radius: 999px;
+  padding: 4px 12px;
+  min-height: 30px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .bp-btn:hover {
+    border-color: var(--ck-ink-3);
+  }
+}
+.bp-btn:focus-visible,
+.bp-field:focus-visible {
+  outline: 2px solid var(--ck-focus);
+  outline-offset: 1px;
+}
+.bp-field {
+  font: inherit;
+  color: var(--ck-ink);
+  background: var(--ck-field);
+  border: 1px solid var(--ck-field-border);
+  border-radius: var(--ck-radius, 10px);
+  padding: 6px 9px;
+  width: 100%;
+  box-sizing: border-box;
+}
+textarea.bp-field {
+  resize: vertical;
+  min-height: 56px;
+}
+/* On a phone (the remote), fields at 16px or iOS zooms the page when one takes focus. */
+@media (max-width: 480px) {
+  .bp-field {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

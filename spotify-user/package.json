@@ -82,7 +82,7 @@
   },
   "dependencies": {
     "@btkulka/http-kit": "^0.1.0",
-    "@btkulka/spotify-client": "^0.2.0"
+    "@btkulka/spotify-client": "^0.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

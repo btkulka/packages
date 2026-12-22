@@ -324,3 +324,128 @@ export interface SetCredentialInput {
   labels?: Record<string, string | null>;
   inject?: string[];
 }
+
+/* -------------------------------------------------------------- contacts */
+
+/** The fields Benhäus stamps on a contact, each with its own rev. */
+export type ContactField = "name" | "aliases" | "color" | "picture" | "phones" | "emails" | "birthday" | "archived" | "links" | "mergedInto";
+
+/** A phone number or an email, with the label it came with ("mobile", "work"), if any. */
+export interface ContactLabeled {
+  value: string;
+  label?: string;
+}
+
+/** Where an app keeps a contact: its tool id and its own id for them (Habit Tracker's people.id, as a string). */
+export interface ContactLink {
+  app: string;
+  localId: string;
+}
+
+/**
+ * Someone in Benhäus's Contacts (the owner's people, kept once and linked from apps). Apps keep what only they
+ * care about (notes, goals, their own archive) on their own rows, pointing here by `id`.
+ */
+export interface Contact {
+  /** c_ and random, never reused. */
+  id: string;
+  name: string;
+  aliases: string[];
+  /** #rrggbb. */
+  color: string;
+  /** The picture's file on this computer, or a data: URL when asked for with `withPicture`. */
+  picture?: string;
+  phones: ContactLabeled[];
+  emails: ContactLabeled[];
+  /** YYYY-MM-DD, or --MM-DD without a year. */
+  birthday?: string;
+  /** Benhäus's own archive; an app archiving its row never touches it. */
+  archived: boolean;
+  links: ContactLink[];
+  /** Set when it was merged into another: its links moved there. */
+  mergedInto?: string;
+  /** Where it came from ("manual", "habit-tracker", "mac", "vcard"). */
+  source: string[];
+  /** Each field's rev in Benhäus: an app syncing two ways keeps the revs it last saw, and a field whose rev moved changed there. */
+  revs: Partial<Record<ContactField, number>>;
+  /** Each linked app's own data on this contact (its plug-in draws it in "In your apps"), by tool id. */
+  apps: Record<string, ContactAppData>;
+}
+
+/** An app's data on a contact: its own shape, with a rev that every save moves on. */
+export interface ContactAppData {
+  data: Record<string, unknown>;
+  rev: number;
+  /** When and on which computer it was last saved. */
+  at?: string;
+  by?: string;
+}
+
+/** A plug-in an app hands Benhäus (@btkulka/benhaus-plugin): a self-contained page for one of its slots. */
+export interface PluginInput {
+  app: string;
+  /** "contacts": drawn in a contact's "In your apps". */
+  slot: string;
+  title: string;
+  html: string;
+}
+
+/** What add and update set; update changes only the fields given. */
+export interface ContactFields {
+  name?: string;
+  aliases?: string[];
+  color?: string;
+  phones?: ContactLabeled[];
+  emails?: ContactLabeled[];
+  /** "" clears it. */
+  birthday?: string;
+}
+
+export interface AddContactInput extends ContactFields {
+  name: string;
+  /** Where it came from. Default the app's id, else "manual". */
+  source?: string;
+  /** Links it to an app's own id as it's made. */
+  app?: string;
+  localId?: string;
+}
+
+export interface ContactsListInput {
+  /** Words in a name, alias, number or email. */
+  search?: string;
+  /** true for archived only, "all" for everyone. Default the ones not archived. */
+  archived?: boolean | "all";
+  /** Only those an app links (its tool id). */
+  app?: string;
+  /** Default 200. */
+  limit?: number;
+}
+
+export interface ContactsList {
+  /** How many answer, before the limit. */
+  count: number;
+  contacts: Contact[];
+}
+
+export interface ContactMatchInput {
+  name?: string;
+  aliases?: string[];
+  phones?: string[];
+  emails?: string[];
+}
+
+/** Who a person is: by a shared phone number first, then an email, then a name or alias. sure is one contact. */
+export interface ContactMatch {
+  how: "phone" | "email" | "name" | "none";
+  sure: boolean;
+  contacts: Contact[];
+}
+
+export interface ContactChanges {
+  /** Hand it back next time. */
+  cursor: string;
+  /** True when the cursor was from another computer's store, or none was given: this is everyone. */
+  full: boolean;
+  /** Every contact changed since the cursor, archived and merged ones too. */
+  contacts: Contact[];
+}

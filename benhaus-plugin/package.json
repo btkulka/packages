@@ -1,0 +1,75 @@
+{
+  "name": "@btkulka/benhaus-plugin",
+  "version": "0.1.0",
+  "description": "Benhäus plug-ins: views an app hands Benhäus to draw inside its pages (Contacts' \"In your apps\" first), saved by Benhäus so they show with the app closed. One self-contained HTML page in a sandboxed iframe that talks MCP Apps over postMessage (chat-blocks' protocol, plus save and open). The host's side (attachPlugin), the page's side (connect, in ./runtime), a page maker (pluginPage) and a build helper (./build, esbuild).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btkulka/packages.git",
+    "directory": "benhaus-plugin"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/esm/runtime.d.ts",
+      "import": "./dist/esm/runtime.js",
+      "require": "./dist/cjs/runtime.js"
+    },
+    "./build": {
+      "types": "./dist/esm/build.d.ts",
+      "import": "./dist/esm/build.js",
+      "require": "./dist/cjs/build.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "runtime": [
+        "dist/esm/runtime.d.ts"
+      ],
+      "build": [
+        "dist/esm/build.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.test.*.map",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/inline.mjs && tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node ../scripts/cjs-marker.mjs",
+    "typecheck": "node scripts/inline.mjs && tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/esm/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@btkulka/chat-blocks": "file:../chat-blocks"
+  },
+  "peerDependencies": {
+    "esbuild": ">=0.20"
+  },
+  "peerDependenciesMeta": {
+    "esbuild": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}

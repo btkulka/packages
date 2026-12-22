@@ -6,6 +6,19 @@ export { BenhausError, isBenhausError, type BenhausErrorKind } from "./errors.js
 export { createProfileCache, PERSON_HEADER, REMOTE_COOKIE, requestPerson, type RequestLike, type RequestPerson } from "./people.js";
 export { loadCredential, applyBenhausEnv, type LoadCredentialOptions, type LoadedCredential, type ApplyEnvOptions, type ApplyEnvResult } from "./credentials.js";
 export type {
+  AddContactInput,
+  Contact,
+  ContactAppData,
+  ContactChanges,
+  ContactField,
+  ContactFields,
+  ContactLabeled,
+  ContactLink,
+  ContactMatch,
+  ContactMatchInput,
+  ContactsList,
+  ContactsListInput,
+  PluginInput,
   BenhausHealth,
   BenhausProfile,
   BenhausVertical,

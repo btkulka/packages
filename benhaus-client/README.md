@@ -103,6 +103,21 @@ const tw = await loadCredential("twilio/honeycomber", {
 
 Values travel over the endpoint's own `/credentials/read` and `/credentials/env` routes, never through an MCP tool, so they stay out of Claude's chats. Those routes take their own token, in `~/.benhaus/credentials-token.json` (`credentialsTokenFile()`), not the MCP token in `mcp.json` that every Claude chat carries in its MCP headers; the client finds it, and falls back to the MCP token for a Benhäus from before it. A process Benhäus started also has `BENHAUS_TOOL_TOKEN`, which `credentials.env` tries first: it gets that tool's variables and nothing else. Never copy either token into an MCP config. All this keeps values out of transcripts, logs and screenshots, not out of reach of other programs running as Ben.
 
+### Contacts
+
+Benhäus's Contacts are the owner's people, kept once and linked from apps: Benhäus holds who someone is (name, aliases, colour, picture, numbers, emails, birthday) and each app keeps what only it cares about on its own row, pointing at the contact by `id`. `contacts.*` wraps the `contacts` tool.
+
+```ts
+const { contacts } = await benhaus.contacts.list({ app: "habit-tracker", archived: "all" }); // everyone Habit Tracker links
+const c = await benhaus.contacts.add({ name: "Trevyn", color: "#ffd800", app: "habit-tracker", localId: "30" });
+await benhaus.contacts.update(c.id, { aliases: ["Trev"] }); // only the fields given
+await benhaus.contacts.link(c.id, { app: "habit-tracker", localId: "30" });
+const m = await benhaus.contacts.match({ name: "Will" }); // { how: "name", sure: false, contacts: [...] }
+const ch = await benhaus.contacts.changes({ cursor }); // everyone changed since the last call, and the next cursor
+```
+
+A `Contact` always has its lists (`aliases`, `phones`, `emails`, `links`, `source`), `archived`, and `revs`: each field's rev in Benhäus. An app syncing two ways keeps the revs it last saw and treats a field whose rev moved as changed there; `update` stamps one past Benhäus's rev, so the edit it sends wins. Archiving is per app: an app archiving its own row never archives the contact, and deleting its row should only `unlink`. Habit Tracker's sync (`server/contacts-sync.ts` there) is the worked example.
+
 ### Errors
 
 Everything throws `BenhausError` with a `kind`:

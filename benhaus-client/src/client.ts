@@ -22,7 +22,17 @@ import type {
   NotifyInput,
   SendMailInput,
   SendMailResult,
-  SetCredentialInput, BenhausProfile } from "./types.js";
+  SetCredentialInput, BenhausProfile,
+  AddContactInput,
+  Contact,
+  ContactChanges,
+  ContactFields,
+  ContactLink,
+  ContactMatch,
+  ContactMatchInput,
+  ContactsList,
+  ContactsListInput,
+  PluginInput } from "./types.js";
 
 export interface BenhausClientOptions {
   /** Where Benhäus writes its address and token. Default ~/.benhaus/mcp.json. */
@@ -97,6 +107,36 @@ export interface BenhausClient {
   };
 
   /**
+   * Contacts: the owner's people, kept once in Benhäus and linked from apps by their own ids (the contacts tool).
+   * An app syncing its copy lists what it links (list({ app })) or follows changes(cursor), and keeps each field's rev.
+   */
+  contacts: {
+    list(o?: ContactsListInput, opts?: CallOptions): Promise<ContactsList>;
+    get(id: string, o?: { withPicture?: boolean }, opts?: CallOptions): Promise<Contact>;
+    add(o: AddContactInput, opts?: CallOptions): Promise<Contact>;
+    /** Only the fields given, each stamped one past the rev Benhäus had, so this edit wins there. */
+    update(id: string, patch: ContactFields, opts?: CallOptions): Promise<Contact>;
+    archive(id: string, opts?: CallOptions): Promise<Contact>;
+    restore(id: string, opts?: CallOptions): Promise<Contact>;
+    /** Folds `id` into `into` (its name kept as an alias, its links moved) and answers with `into`. */
+    merge(o: { id: string; into: string }, opts?: CallOptions): Promise<Contact>;
+    /** Links an app's own id to a contact, moving it off any other contact that had it. */
+    link(id: string, link: ContactLink, opts?: CallOptions): Promise<Contact>;
+    /** Drops an app's link wherever it is (the contact stays). Undefined when no contact had it. */
+    unlink(link: ContactLink, opts?: CallOptions): Promise<Contact | undefined>;
+    match(o: ContactMatchInput, opts?: CallOptions): Promise<ContactMatch>;
+    /** Everyone changed since a cursor from the last call; none given, everyone. */
+    changes(o?: { cursor?: string; withPicture?: boolean }, opts?: CallOptions): Promise<ContactChanges>;
+    /** Hands Contacts the app's plug-in (@btkulka/contacts-plugin): the page it draws the app's data with. */
+    plugin(o: PluginInput, opts?: CallOptions): Promise<{ app: string; slot: string; hash: string; changed: boolean }>;
+    /**
+     * Keeps the app's data on a contact (by its id, or the app's link). ifRev refuses it (a "tool" error naming the rev)
+     * when the data there moved past that rev meanwhile: a view saved, so plan again.
+     */
+    appData(o: { id?: string; app: string; localId?: string; data: Record<string, unknown>; ifRev?: number }, opts?: CallOptions): Promise<Contact>;
+  };
+
+  /**
    * Settings › Credentials. get and env return values, over the endpoint's /credentials routes (never an MCP
    * tool); list and set go through list_credentials and set_credential and never return secret values.
    */
@@ -114,10 +154,29 @@ export interface BenhausClient {
 
 const iso = (v?: Date | string) => (v instanceof Date ? v.toISOString() : v);
 
+/** A contact as the contacts tool writes it: snake_case, with empty lists and false left out. */
+type WireContact = Omit<Contact, "aliases" | "phones" | "emails" | "links" | "archived" | "mergedInto" | "source" | "revs" | "apps"> &
+  Partial<Pick<Contact, "aliases" | "phones" | "emails" | "links" | "archived" | "source" | "revs" | "apps">> & { merged_into?: string };
+
+const contactOf = ({ merged_into, ...w }: WireContact): Contact => ({
+  ...w,
+  aliases: w.aliases ?? [],
+  phones: w.phones ?? [],
+  emails: w.emails ?? [],
+  archived: Boolean(w.archived),
+  links: w.links ?? [],
+  ...(merged_into ? { mergedInto: merged_into } : {}),
+  source: w.source ?? [],
+  revs: w.revs ?? {},
+  apps: w.apps ?? {},
+});
+
 /** Drops undefined values so Benhäus's argument checks see only what was given. */
 function clean(o: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }
+
+const contactArgs = (f: ContactFields) => clean({ name: f.name, aliases: f.aliases, color: f.color, phones: f.phones, emails: f.emails, birthday: f.birthday });
 
 export function createBenhausClient(options: BenhausClientOptions = {}): BenhausClient {
   const file = options.discoveryFile ?? defaultDiscoveryFile();
@@ -360,6 +419,38 @@ export function createBenhausClient(options: BenhausClientOptions = {}): Benhaus
       profiles: async (opts) => (await call<{ people: BenhausProfile[] }>("people_profiles", {}, opts)).people,
       whois: async (session, opts) => (await call<{ person: (BenhausProfile & { tools?: string[] }) | null }>("phone_whois", { session }, opts)).person,
       updateProfile: (id, patch, opts) => call<BenhausProfile>("update_profile", { person: id, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}) }, opts),
+    },
+    contacts: {
+      list: async (o = {}, opts) => {
+        const r = await call<{ count: number; contacts: WireContact[] }>("contacts", clean({ action: "list", search: o.search, archived: o.archived, app: o.app, limit: o.limit }), opts);
+        return { count: r.count, contacts: r.contacts.map(contactOf) };
+      },
+      get: async (id, o = {}, opts) => contactOf(await call<WireContact>("contacts", clean({ action: "get", id, with_picture: o.withPicture }), opts)),
+      add: async (o, opts) => contactOf(await call<WireContact>("contacts", clean({ action: "add", ...contactArgs(o), name: o.name, source: o.source, app: o.app, local_id: o.localId }), opts)),
+      update: async (id, patch, opts) => contactOf(await call<WireContact>("contacts", { action: "update", id, ...contactArgs(patch) }, opts)),
+      archive: async (id, opts) => contactOf(await call<WireContact>("contacts", { action: "archive", id }, opts)),
+      restore: async (id, opts) => contactOf(await call<WireContact>("contacts", { action: "restore", id }, opts)),
+      merge: async (o, opts) => contactOf(await call<WireContact>("contacts", { action: "merge", id: o.id, into: o.into }, opts)),
+      link: async (id, link, opts) => contactOf(await call<WireContact>("contacts", { action: "link", id, app: link.app, local_id: link.localId }, opts)),
+      unlink: async (link, opts) => {
+        const r = await call<WireContact | { unlinked: false }>("contacts", { action: "unlink", app: link.app, local_id: link.localId }, opts);
+        return "id" in r ? contactOf(r) : undefined;
+      },
+      match: async (o, opts) => {
+        const r = await call<{ how: ContactMatch["how"]; sure?: boolean; contacts: WireContact[] }>(
+          "contacts",
+          clean({ action: "match", name: o.name, aliases: o.aliases, phones: o.phones?.map((value) => ({ value })), emails: o.emails?.map((value) => ({ value })) }),
+          opts,
+        );
+        return { how: r.how, sure: Boolean(r.sure), contacts: r.contacts.map(contactOf) };
+      },
+      changes: async (o = {}, opts) => {
+        const r = await call<{ cursor: string; full: boolean; contacts: WireContact[] }>("contacts", clean({ action: "changes", cursor: o.cursor, with_picture: o.withPicture }), opts);
+        return { cursor: r.cursor, full: r.full, contacts: r.contacts.map(contactOf) };
+      },
+      plugin: (o, opts) => call("contacts", { action: "plugin", app: o.app, slot: o.slot, title: o.title, html: o.html }, opts),
+      appData: async (o, opts) =>
+        contactOf(await call<WireContact>("contacts", clean({ action: "app_data", id: o.id, app: o.app, local_id: o.localId, data: o.data, if_rev: o.ifRev }), opts)),
     },
     credentials: {
       get: (id, o = {}, opts) => post<CredentialValues>("/credentials/read", clean({ id, app: o.app }), opts),

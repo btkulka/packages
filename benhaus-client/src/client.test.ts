@@ -178,3 +178,34 @@ test("requestPerson: Benhäus's header from this PC, a remote session over Tails
   const cache = createProfileCache(client);
   assert.equal((await cache.get("g_k1"))?.name, "Kourtney");
 });
+
+test("contacts: Benhäus's names in, full lists and camelCase out", async () => {
+  const wire = { id: "c_1", name: "Will Kulka", color: "#8e8aff", links: [{ app: "habit-tracker", localId: "3" }], merged_into: "c_2", source: ["mac"], revs: { name: 1, links: 2 } };
+  const { f, seen } = fakeFetch((s) => (s.body.params.arguments.action === "unlink" ? ok({ unlinked: false, note: "No contact had that link." }) : ok(s.body.params.arguments.action === "list" ? { count: 1, contacts: [wire] } : wire)));
+  const c = createBenhausClient({ discover: () => disc(), fetch: f });
+  const listed = await c.contacts.list({ app: "habit-tracker", archived: "all" });
+  assert.deepEqual(seen[0].body.params, { name: "contacts", arguments: { action: "list", archived: "all", app: "habit-tracker" } });
+  assert.deepEqual(listed.contacts[0], {
+    id: "c_1",
+    name: "Will Kulka",
+    aliases: [],
+    color: "#8e8aff",
+    phones: [],
+    emails: [],
+    archived: false,
+    links: [{ app: "habit-tracker", localId: "3" }],
+    mergedInto: "c_2",
+    source: ["mac"],
+    revs: { name: 1, links: 2 },
+    apps: {},
+  });
+  await c.contacts.add({ name: "Trevyn", color: "#ffd800", app: "habit-tracker", localId: "30" });
+  assert.deepEqual(seen[1].body.params.arguments, { action: "add", name: "Trevyn", color: "#ffd800", app: "habit-tracker", local_id: "30" });
+  await c.contacts.update("c_1", { aliases: ["Will"] });
+  assert.deepEqual(seen[2].body.params.arguments, { action: "update", id: "c_1", aliases: ["Will"] });
+  await c.contacts.link("c_1", { app: "habit-tracker", localId: "3" });
+  assert.deepEqual(seen[3].body.params.arguments, { action: "link", id: "c_1", app: "habit-tracker", local_id: "3" });
+  assert.equal(await c.contacts.unlink({ app: "habit-tracker", localId: "9" }), undefined);
+  await c.contacts.match({ name: "Will", phones: ["512 555 0143"] }).catch(() => undefined);
+  assert.deepEqual(seen[5].body.params.arguments, { action: "match", name: "Will", phones: [{ value: "512 555 0143" }] });
+});
