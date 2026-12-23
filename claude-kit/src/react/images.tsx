@@ -6,8 +6,9 @@ import type { ClaudeTransport } from "../types.js";
 import { useTransport, useUi } from "./context.js";
 import { pickedAt, type Pic } from "./picks.js";
 import { skinProps, useSkin } from "./skin.js";
-import { DownloadIcon, ImageIcon } from "./primitives.js";
-import { useStar } from "./stars.js";
+import { DownloadIcon, ImageIcon, type MenuItem } from "./primitives.js";
+import { starrable, useStar } from "./stars.js";
+import { useContextMenu } from "./contextmenu.js";
 
 // A chat's images (the host keeps them, host/images.ts): what's attached,
 // what a tool hands back, what Claude shows as markdown. Each draws as a
@@ -137,6 +138,54 @@ export function useDownload() {
   };
 }
 
+/** A picture on the clipboard, as the PNG every app pastes. */
+async function copyPicture(t: ClaudeTransport, p: Pic, folder?: string) {
+  const img = await t.image(p.ref, folder);
+  let blob = new Blob([asBytes(img.bytes) as BlobPart], { type: img.type });
+  if (img.type !== "image/png") {
+    const bm = await createImageBitmap(blob);
+    const canvas = new OffscreenCanvas(bm.width, bm.height);
+    canvas.getContext("2d")!.drawImage(bm, 0, 0);
+    bm.close();
+    blob = await canvas.convertToBlob({ type: "image/png" });
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+}
+
+/**
+ * A picture's menu (a right-click, the menu key, or a press and hold on a touch screen): open it large, save a copy,
+ * copy it or where it is, show its folder, star it. `open` is what a click on it does.
+ */
+export function usePicMenu(pic: Pic, folder: string | undefined, open: () => void) {
+  const t = useTransport();
+  const ui = useUi();
+  const download = useDownload();
+  const star = useStar(pic.ref);
+  const onDisk = starrable(pic.ref);
+  const link = /^https?:/i.test(pic.ref);
+  const items = (): MenuItem[] => [
+    { id: "open", label: "Open large" },
+    { id: "save", label: ui.phone ? "Save" : "Download…" },
+    ...(typeof ClipboardItem !== "undefined" && window.isSecureContext ? [{ id: "copy", label: "Copy image" }] : []),
+    ...(onDisk || link ? [{ id: "where", label: link ? "Copy link" : "Copy path" }] : []),
+    ...(onDisk && ui.openFolder && !ui.phone ? [{ id: "folder", label: "Show in folder" }] : []),
+    ...(star.can ? [{ separator: true }, { id: "star", label: star.on ? "Take the star off" : "Star it" }] : []),
+  ];
+  const say = (done: string) => (p: Promise<unknown>) =>
+    void p.then(
+      () => ui.toast(done),
+      (e) => ui.toast(ui.errorText(e)),
+    );
+  return useContextMenu(items, (item) => {
+    if (item.id === "open") open();
+    else if (item.id === "save") download(pic, folder);
+    else if (item.id === "copy") say("Image copied")(copyPicture(t, pic, folder));
+    else if (item.id === "where") say(link ? "Link copied" : "Path copied")(ui.copy(pic.ref.trim()));
+    else if (item.id === "folder") ui.openFolder?.(pic.ref.trim());
+    else if (item.id === "star") star.toggle();
+  });
+}
+
 /** The chat a thumbnail sits in: its folder (a reply's relative paths), its lightbox, and its carousels' picks. */
 export const PicsContext = createContext<{
   folder?: string;
@@ -157,6 +206,7 @@ export function Thumb({ pic, size = "md" }: { pic: Pic; size?: "md" | "lg" }) {
   const { folder, open } = useContext(PicsContext);
   const { url, error } = useImageUrl(pic.ref, folder, size);
   const download = useDownload();
+  const { bind, menu } = usePicMenu(pic, folder, () => open(pic));
   if (error)
     return (
       <span className="ck-pic is-broken" title={error}>
@@ -165,13 +215,14 @@ export function Thumb({ pic, size = "md" }: { pic: Pic; size?: "md" | "lg" }) {
       </span>
     );
   return (
-    <span className={`ck-pic ck-pic--${size}`}>
+    <span className={`ck-pic ck-pic--${size}`} {...bind}>
       <button type="button" className="ck-pic__open" aria-label={`Open ${label(pic)} large`} title={label(pic)} onClick={() => open(pic)}>
         {url ? <img src={url} alt={label(pic)} draggable={false} /> : <span className="ck-pic__wait" />}
       </button>
       <button type="button" className="ck-pic__save" aria-label={`Download ${label(pic)}`} title="Download" onClick={() => download(pic, folder)}>
         <DownloadIcon />
       </button>
+      {menu}
     </span>
   );
 }
@@ -211,9 +262,10 @@ function Card({ pic, nth, picked, onOpen, onPick, toggle }: { pic: Pic; nth: str
   const { folder } = useContext(PicsContext);
   const { url, error } = useImageUrl(pic.ref, folder, "md");
   const download = useDownload();
+  const { bind, menu } = usePicMenu(pic, folder, onOpen);
   const name = label(pic);
   return (
-    <figure className={`ck-card${picked ? " is-picked" : ""}`} role="group" aria-roledescription="slide" aria-label={`${nth}: ${name}${picked ? " (picked)" : ""}`}>
+    <figure className={`ck-card${picked ? " is-picked" : ""}`} {...(error ? {} : bind)} role="group" aria-roledescription="slide" aria-label={`${nth}: ${name}${picked ? " (picked)" : ""}`}>
       <button type="button" className="ck-card__open" title={name} aria-label={`Open ${name} large, ${nth}`} onClick={onOpen}>
         {error ? (
           <span className="ck-card__broken" title={error}>
@@ -261,6 +313,7 @@ function Card({ pic, nth, picked, onOpen, onPick, toggle }: { pic: Pic; nth: str
             ))}
         </span>
       </figcaption>
+      {menu}
     </figure>
   );
 }

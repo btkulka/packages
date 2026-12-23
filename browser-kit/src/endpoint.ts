@@ -490,6 +490,8 @@ export function startCdp(pages: CdpPages, port: number, changed?: () => void, o:
       ep.clients.add(c);
       ep.changed();
       ws.on("message", (data) => void c.message(String(data)));
+      // A bad or oversized frame is this client's problem: without a listener it would be an uncaught exception in the host.
+      ws.on("error", () => ws.terminate());
       ws.on("close", () => {
         ep.clients.delete(c);
         c.close();

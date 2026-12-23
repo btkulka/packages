@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { ChatAsk, ChatBlock, ChatCommand, ChatFile, ChatItem, ChatJob, ChatsState, ChatState, ClaudeMode, NewChatFile, ScreenContext } from "../types.js";
 import { chatWord, isScheduled, modelIdName, MODES, needsSignIn, runningJobs, toolLabel, whenWord } from "../words.js";
 import { BlockRow, BlocksContext } from "./blocks.js";
@@ -987,6 +987,25 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     return () => ro.disconnect();
   }, []);
 
+  // The last message sent stays at the top of the log once it has scrolled up out of view, so a long reply
+  // keeps what it answers in sight; clicking it goes back to the message.
+  const lastYou = useMemo(() => items.findLast((it) => it.kind === "you"), [items]);
+  const lastYouId = lastYou?.id;
+  const [stuck, setStuck] = useState(false);
+  const youRow = useCallback(() => {
+    const rows = log.current?.querySelectorAll<HTMLElement>(":scope > .ck-you:not(.is-live), :scope > .ck-mine");
+    return rows?.[rows.length - 1];
+  }, []);
+  useEffect(() => {
+    const el = log.current;
+    const row = youRow();
+    setStuck(false);
+    if (!el || !row) return;
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.bottom <= (e.rootBounds?.top ?? 0) + 1), { root: el });
+    io.observe(row);
+    return () => io.disconnect();
+  }, [lastYouId, youRow]);
+
   // Every image in the conversation, in order: the lightbox steps through them.
   const shown = useMemo(
     () =>
@@ -1277,6 +1296,21 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
                 pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
               }}
             >
+              {stuck && lastYou?.kind === "you" && (
+                <div className="ck-stuck">
+                  <button
+                    type="button"
+                    className="ck-stuck__msg"
+                    title="Go to your message"
+                    onClick={() => {
+                      pinned.current = false;
+                      youRow()?.scrollIntoView({ block: "start", behavior: "smooth" });
+                    }}
+                  >
+                    {lastYou.text || (lastYou.images?.length ? "Image" : lastYou.files?.length ? "File" : "Your message")}
+                  </button>
+                </div>
+              )}
               {!items.length && chat.status !== "working" && (
                 <div className="ck-empty">
                   {limits?.agents?.length && (

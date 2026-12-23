@@ -180,7 +180,7 @@ export function ClaudePanel({ hidden = [], onHide, className, mark }: { hidden?:
         <>
           {picking && <ChatList chats={free} current={chat.id} onDone={() => setPicking(false)} />}
           {/* The chat stays drawn under the list, so coming back finds it as it was left (scrolled up to read, say). */}
-          <div className="ck-stage" hidden={picking}>
+          <div className="ck-phonechat" hidden={picking}>
             <ChatView key={chat.id} chat={chat} where="panel" onHide={onHide} />
           </div>
         </>

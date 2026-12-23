@@ -17,8 +17,10 @@ function executable() {
 // All untyped data is local to the app-server wire protocol.
 export type Wire = Record<string, any>;
 export function rpc(bin = executable(), env: NodeJS.ProcessEnv = {}) {
-  const child = spawn(bin, ["app-server", "--listen", "stdio://"], {
-    env: { ...process.env, ...env }, windowsHide: true, stdio: "pipe",
+  // On Windows npm installs the CLI as codex.cmd, which only starts through a shell; an .exe starts as it is.
+  const shell = process.platform === "win32" && !/\.exe$/i.test(bin);
+  const child = spawn(shell && /\s/.test(bin) ? `"${bin}"` : bin, ["app-server", "--listen", "stdio://"], {
+    env: { ...process.env, ...env }, windowsHide: true, stdio: "pipe", shell,
   });
   child.stderr.resume();
   let seq = 0;
