@@ -68,6 +68,7 @@ Options worth knowing:
 
   None of this keeps out Ben's settings and MCP servers. For that, pass `queryOptions: () => ({ settingSources: ["project"], extraArgs: { "strict-mcp-config": null } })`, and add PreToolUse `hooks` for which commands and paths are allowed.
 - **`augment(text, chat, { context })`**: the app's own context for a message, from its words, sent to Claude ahead of them in the context tag, out of sight. Benhäus uses it for @ tags: it names the apps a message tags and tells Claude to load their context. It can be async, and it can return more than words: `{ text, label, images, files }` (a screenshot of the page, a record's file). Its images go after the person's, its files are listed as paths, and neither shows as the person's; `label` is a tag under the message ("From the app" without one; plain words alone get none). `context` is what the page sent (below). An augment that throws, or takes longer than **`augmentMs`** (5 s), is left out with a note, and the message goes. Messages sent while one waits on its augment wait behind it, so they reach Claude in order.
+- **`nameChat(text)`**: a few words for what a chat is about, from its first message (Benhäus asks Haiku). Until it answers, and if it throws or gives nothing, the chat is called by that message's first line. A name the person gives stands, and a message of 24 characters or fewer is its own name.
 - **`voice`**: speech to text for the screens' mic, and optionally a voice to read replies aloud: `{ transcribe(audio, { chat }), speak?(text, { chat }), warm?(), dispose?() }`. `localVoice()` is a ready one (below). Without `speak`, the screens read replies with the browser's voices. `host.end()` calls `dispose`.
 - **`contextTag`** (`"app-context"`), **`fromTag`** (`"sent-from"`), **`person`** (`"The user"`), **`folderHint`**, **`file`**, **`legacyFile`**, **`env`**, **`unseenMs`**, **`idleMs`**.
 
@@ -187,6 +188,10 @@ Outside a component, `setClaudeContext(part)` (it returns the removal) and `clea
 A lit chip goes with the next message. After that it's dim with a check (Claude has it) and doesn't go again until its `text` changes, unless it's `always` (a short standing note). Pressing a lit chip leaves it out until it changes; pressing a dim one sends it again. What went is a tag under the message (`ChatItem.context`, its labels), read back from the transcript too.
 
 It travels in the context tag with the app's `augment`, each part `<on-screen label="…">text</on-screen>` after a line saying it's what's on screen. Over the transports it's `send`'s fifth argument (`SentContext[]`); the host's own `send` takes it sixth, after `from`, which only the app's main side may say. A transport of an app's own (Benhäus's `window.benhaus.chat`) has to pass it through for the chips to mean anything.
+
+## A message's menu
+
+Right-click a message, or press and hold it on a touch screen: Copy message (a reply as Claude wrote it, its markdown), Copy selection when some of it is selected, Copy link on a link, Select text on a touch screen (where a hold no longer selects), and on a reply Read aloud and Show plain text. A picture in a message keeps its own menu. `messagemenu.tsx`, on `contextmenu.tsx`.
 
 ## Voice
 

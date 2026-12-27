@@ -8,6 +8,7 @@ import { useClaude, useStore, useTransport, useUi, type ClaudeUi, type Mention, 
 import { carriesFiles, Lightbox, PicsContext, prepare, Thumb, type Pending, type Pic } from "./images.js";
 import { matchMentions, mentionAt, tagOf, tagWords } from "./mentions.js";
 import { MenuButton } from "./menu.js";
+import { useMessageMenu } from "./messagemenu.js";
 import { picksIn, picsIn } from "./picks.js";
 import { ChevronDown, FileIcon, HistoryIcon, SendIcon, SkillIcon, StopIcon, XIcon, type MenuItem } from "./primitives.js";
 import { PathButton, PlainText, Prose } from "./prose.js";
@@ -202,7 +203,7 @@ const Row = memo(
         <div className="ck-mine">
           {item.images && <Thumbs pics={item.images} />}
           {item.files && <FileChips files={item.files} ui={ui} />}
-          {item.text && <div className="ck-you">{item.text}</div>}
+          {item.text && <Mine text={item.text}>{item.text}</Mine>}
           {(item.from || item.context) && (
             <div className="ck-from">
               {item.context?.map((label, i) => (
@@ -218,9 +219,9 @@ const Row = memo(
       );
     if (item.kind === "you")
       return (
-        <div className="ck-you">
+        <Mine text={item.text}>
           <Tagged text={item.text} />
-        </div>
+        </Mine>
       );
     if (item.kind === "claude") return <Reply id={item.id} text={item.text} plain={!!plain} onFlip={onFlip} />;
     if (item.kind === "model") return <ModelDivider from={item.from} to={item.to} />;
@@ -232,6 +233,19 @@ const Row = memo(
   (prev, next) => prev.plain === next.plain && prev.onFlip === next.onFlip && sameItem(prev.item, next.item),
 );
 
+/** The person's own message, with its menu. */
+function Mine({ text, children }: { text: string; children: ReactNode }) {
+  const { props, menu } = useMessageMenu(text);
+  return (
+    <>
+      <div {...props} className={`ck-you ${props.className}`}>
+        {children}
+      </div>
+      {menu}
+    </>
+  );
+}
+
 /** A reply, its markdown drawn or (plain) as Claude wrote it; the button at its corner flips this one. */
 function Reply({ id, text, plain, onFlip }: { id: string; text: string; plain: boolean; onFlip?: (id: string) => void }) {
   const ui = useUi();
@@ -240,32 +254,52 @@ function Reply({ id, text, plain, onFlip }: { id: string; text: string; plain: b
   const now = useSpeaking();
   // Being read aloud: a line at its edge, so its corner button needn't stay over its words.
   const reading = now.speaking && now.id === id;
+  const read = useReadAloud(id, text);
+  const { props, menu } = useMessageMenu(text, [
+    ...(onFlip && read ? [{ id: "read", label: read.label, run: read.toggle }] : []),
+    ...(onFlip ? [{ id: "flip", label, run: () => onFlip(id) }] : []),
+  ]);
   return (
-    <div className={`ck-reply${plain ? " is-plain" : ""}${reading ? " is-reading" : ""}`}>
-      {plain ? <PlainText text={text} /> : <Prose text={text} />}
-      {onFlip && (
-        <span className="ck-replytools">
-          <ReadAloud id={id} text={text} />
-          <Tooltip label={label}>
-            <button type="button" className="ck-flip" aria-label={label} onClick={() => onFlip(id)}>
-              {plain ? "Aa" : "</>"}
-            </button>
-          </Tooltip>
-        </span>
-      )}
-    </div>
+    <>
+      <div {...props} className={`ck-reply ${props.className}${plain ? " is-plain" : ""}${reading ? " is-reading" : ""}`}>
+        {plain ? <PlainText text={text} /> : <Prose text={text} />}
+        {onFlip && (
+          <span className="ck-replytools">
+            <ReadAloud id={id} text={text} />
+            <Tooltip label={label}>
+              <button type="button" className="ck-flip" aria-label={label} onClick={() => onFlip(id)}>
+                {plain ? "Aa" : "</>"}
+              </button>
+            </Tooltip>
+          </span>
+        )}
+      </div>
+      {menu}
+    </>
   );
 }
 
-/** A reply read aloud (the host's voice, or the browser's); pressed again, it stops. */
-function ReadAloud({ id, text }: { id: string; text: string }) {
+/** Reading a reply aloud (the host's voice, or the browser's), and stopping it. Undefined where nothing can speak. */
+function useReadAloud(id: string, text: string) {
   const t = useTransport();
   const ui = useUi();
   const hostSpeaks = useClaude((s) => Boolean(s.chats?.voice?.speak));
   const now = useSpeaking();
-  if (!canSpeak(t, hostSpeaks)) return null;
+  if (!canSpeak(t, hostSpeaks)) return undefined;
   const on = now.speaking && now.id === id;
-  const label = on ? "Stop reading" : "Read aloud";
+  return {
+    on,
+    label: on ? "Stop reading" : "Read aloud",
+    toggle: () => (on ? speaker.stop() : void speaker.say(text, { transport: t, host: hostSpeaks, id, voice: ui.voice, onError: (e) => ui.toast(ui.errorText(e)) })),
+  };
+}
+
+/** A reply read aloud; pressed again, it stops. */
+function ReadAloud({ id, text }: { id: string; text: string }) {
+  const ui = useUi();
+  const read = useReadAloud(id, text);
+  if (!read) return null;
+  const { on, label, toggle } = read;
   return (
     <ui.c.Tooltip label={label}>
       <button
@@ -273,7 +307,7 @@ function ReadAloud({ id, text }: { id: string; text: string }) {
         className={`ck-flip ck-readaloud${on ? " is-on" : ""}`}
         aria-label={label}
         aria-pressed={on}
-        onClick={() => (on ? speaker.stop() : void speaker.say(text, { transport: t, host: hostSpeaks, id, voice: ui.voice, onError: (e) => ui.toast(ui.errorText(e)) }))}
+        onClick={toggle}
       >
         <SpeakerIcon size={12} off={on} />
       </button>
@@ -461,6 +495,8 @@ const waiting = new Map<string, Pending[]>();
 const waitingFiles = new Map<string, PendingFile[]>();
 /** Images on one message, at most; the API takes more, but each then has to be smaller. */
 const MAX_PICS = 10;
+/** The height the pinned message takes at the top of the log (two lines and its padding). */
+const STUCK_ROOM = 54;
 /** Files on one message, at most. */
 const MAX_FILES = 20;
 /** A file without a path on this machine (a browser's drop) is uploaded; over this it's turned away. */
@@ -987,24 +1023,37 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     return () => ro.disconnect();
   }, []);
 
-  // The last message sent stays at the top of the log once it has scrolled up out of view, so a long reply
-  // keeps what it answers in sight; clicking it goes back to the message.
-  const lastYou = useMemo(() => items.findLast((it) => it.kind === "you"), [items]);
-  const lastYouId = lastYou?.id;
-  const [stuck, setStuck] = useState(false);
-  const youRow = useCallback(() => {
-    const rows = log.current?.querySelectorAll<HTMLElement>(":scope > .ck-you:not(.is-live), :scope > .ck-mine");
-    return rows?.[rows.length - 1];
-  }, []);
+  // The person's message that what's on screen answers stays at the top of the log once it has scrolled up out of
+  // view: the nearest one above, wherever in the conversation they've scrolled to. Clicking it goes back to it.
+  // Measured on scroll, not watched with an IntersectionObserver, which says nothing when a jump takes a row past
+  // the view without a frame in it.
+  const yours = useMemo(() => items.filter((it) => it.kind === "you"), [items]);
+  const [stuckAt, setStuckAt] = useState(-1);
+  const stuck = yours[stuckAt];
+  /** The rows of `yours`, in the same order. */
+  const youRows = useCallback(() => log.current?.querySelectorAll<HTMLElement>(":scope > .ck-you:not(.is-live), :scope > .ck-mine") ?? [], []);
+  const stick = useCallback(() => {
+    const el = log.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    const rows = youRows();
+    let at = rows.length - 1;
+    for (; at >= 0; at--) {
+      const r = rows[at].getBoundingClientRect();
+      if (r.bottom <= top + 1) break;
+      // One of theirs is where the bar would be: it's seen itself, not covered by the one before it.
+      if (r.top < top + STUCK_ROOM) return setStuckAt(-1);
+    }
+    setStuckAt(at);
+  }, [youRows]);
+  useLayoutEffect(stick, [items, stick]);
   useEffect(() => {
     const el = log.current;
-    const row = youRow();
-    setStuck(false);
-    if (!el || !row) return;
-    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.bottom <= (e.rootBounds?.top ?? 0) + 1), { root: el });
-    io.observe(row);
-    return () => io.disconnect();
-  }, [lastYouId, youRow]);
+    if (!el) return;
+    const ro = new ResizeObserver(stick);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stick]);
 
   // Every image in the conversation, in order: the lightbox steps through them.
   const shown = useMemo(
@@ -1294,20 +1343,21 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               onScroll={(e) => {
                 const el = e.currentTarget;
                 pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+                stick();
               }}
             >
-              {stuck && lastYou?.kind === "you" && (
-                <div className="ck-stuck">
+              {stuck?.kind === "you" && (
+                <div key={stuck.id} className="ck-stuck">
                   <button
                     type="button"
                     className="ck-stuck__msg"
                     title="Go to your message"
                     onClick={() => {
                       pinned.current = false;
-                      youRow()?.scrollIntoView({ block: "start", behavior: "smooth" });
+                      youRows()[stuckAt]?.scrollIntoView({ block: "start", behavior: "smooth" });
                     }}
                   >
-                    {lastYou.text || (lastYou.images?.length ? "Image" : lastYou.files?.length ? "File" : "Your message")}
+                    <span className="ck-stuck__words">{stuck.text || (stuck.images?.length ? "Image" : stuck.files?.length ? "File" : "Your message")}</span>
                   </button>
                 </div>
               )}

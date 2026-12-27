@@ -199,6 +199,12 @@ export interface ChatHostOptions {
   filesDir?: string;
   /** Measuring and scaling images for thumbnails and over-size sends (electron/main's nativeImageTools). */
   imageTools?: ImageTools;
+  /**
+   * A few words for what a chat is about, from its first message (a quick model's summary). The chat is called by that
+   * message's first line until it answers, and keeps it if this throws, gives nothing, or the person named the chat
+   * meanwhile. Not asked about a message short enough to be its own name. Left out: the first line stays.
+   */
+  nameChat?: (text: string) => Promise<string | undefined>;
   /** Chats a screen holds open elsewhere (a tab of their own), so a blank one isn't dropped as spare. */
   held?: () => Iterable<string>;
   /** An ask or a finished reply while the person is away (undefined: clear that chat's notices). */
@@ -225,6 +231,8 @@ export interface ChatHostOptions {
 const NOT_SIGNED_IN = "Not logged in · Please run /login";
 /** A message that failed for want of a login goes again once Claude Code is signed in, if it failed this recently. */
 const RETRY_MS = 30 * 60_000;
+/** A first message this short is its chat's name as it is. */
+const NAMES_ITSELF = 24;
 
 /** `turn`: when the turn it was on began, while one is (what resumeInterrupted picks up after a restart); `resumed`: that turn was itself one picked up so. */
 type SavedChat = { approvalPolicy?: ChatSettings["approvalPolicy"]; effort?: ChatSettings["effort"]; agent?: string; id: string; title?: string; about?: string; context?: string; sessionId?: string; folder: string; model?: string; mode?: ClaudeMode; turn?: string; resumed?: boolean };
@@ -579,6 +587,24 @@ export class ChatHost {
     if (c.title || !text) return;
     const line = firstLine(text, 60);
     if (line) c.title = line;
+  }
+
+  /** The app's summary of its first message in place of that message's first line (nameChat), once it comes. */
+  private nameFrom(c: Chat, text?: string) {
+    const said = text?.trim() ?? "";
+    const stand = c.title;
+    if (!this.opts.nameChat || !stand || said.length <= NAMES_ITSELF) return;
+    void (async () => this.opts.nameChat!(said))().then(
+      (name) => {
+        const title = firstLine(name ?? "", 60);
+        // Named by the person meanwhile, or closed: theirs stands.
+        if (!title || c.title !== stand || this.chats.get(c.id) !== c) return;
+        c.title = title;
+        this.changed(c);
+        this.save();
+      },
+      () => undefined,
+    );
   }
 
   /** Nothing's been said in it. */
@@ -1408,13 +1434,15 @@ export class ChatHost {
     c.context = undefined;
     c.lastSent = sent;
     c.retry = undefined;
-    if (!c.title) this.titleFrom(c, t || (images.length === 1 ? "An image" : images.length ? `${images.length} images` : files.length === 1 ? files[0].name : `${files.length} files`));
+    const unnamed = !c.title;
+    if (unnamed) this.titleFrom(c, t || (images.length === 1 ? "An image" : images.length ? `${images.length} images` : files.length === 1 ? files[0].name : `${files.length} files`));
     c.turnSince ??= Date.now();
     c.cutOff = undefined;
     this.save();
     this.push(c, { kind: "you", id: this.nextId(), text: t, images: images.length ? images.map((i) => i.image) : undefined, files: files.length ? files : undefined, ...(from ? { from } : {}), ...(context.labels.length ? { context: context.labels } : {}) });
     if (extra.note) this.note(c, extra.note, true);
     this.set(c, { status: "working", error: undefined });
+    if (unnamed) this.nameFrom(c, t);
     if (c.session) c.session.inbox.push(sent);
     else {
       c.early.push(sent);
@@ -1711,7 +1739,11 @@ export class ChatHost {
     }
     if (o.title !== undefined) {
       c.title = firstLine(o.title, 60) || undefined;
-      this.titleFrom(c, c.state.items.find((i) => i.kind === "you")?.text);
+      if (!c.title) {
+        const first = c.state.items.find((i) => i.kind === "you")?.text;
+        this.titleFrom(c, first);
+        this.nameFrom(c, first);
+      }
       this.changed(c);
     }
     this.save();

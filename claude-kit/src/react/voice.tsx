@@ -55,6 +55,35 @@ export function micError(e: unknown): string {
 /** Frames this long (at 48 kHz, ~43 ms) carry the mic's sound and its level. */
 const FRAME = 2048;
 
+/**
+ * Safari's audio session (iOS): a page that set it to "ambient" so its sounds mix with the phone's music is refused
+ * the mic ("AudioSession category is not compatible with audio capture"). While a mic is open it's "play-and-record",
+ * and what the page had comes back when the last one closes.
+ */
+const audioSession = () => (typeof navigator !== "undefined" ? (navigator as Navigator & { audioSession?: { type: string } }).audioSession : undefined);
+let micsOpen = 0;
+let sessionWas: string | undefined;
+function sessionForMic() {
+  const session = audioSession();
+  if (!session) return;
+  if (micsOpen++ === 0) sessionWas = session.type;
+  try {
+    if (session.type !== "auto" && session.type !== "play-and-record") session.type = "play-and-record";
+  } catch {
+    /* a type this Safari doesn't take: getUserMedia says why */
+  }
+}
+function sessionAfterMic() {
+  const session = audioSession();
+  if (!session || micsOpen === 0 || --micsOpen > 0) return;
+  try {
+    if (sessionWas !== undefined) session.type = sessionWas;
+  } catch {
+    /* stays as it is */
+  }
+  sessionWas = undefined;
+}
+
 /** The mic, open: each frame of its sound, with how loud it is, to `onFrame`. close() lets it go (the system's mic light goes off). */
 export class Mic {
   onFrame?: (frame: Float32Array, level: number) => void;
@@ -62,6 +91,7 @@ export class Mic {
   level = 0;
   readonly rate: number;
   readonly frameMs: number;
+  private closed = false;
 
   private constructor(
     private readonly ctx: AudioContext,
@@ -80,7 +110,14 @@ export class Mic {
 
   static async open(): Promise<Mic> {
     if (!micReachable()) throw new Error("There's no mic to reach from here.");
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    sessionForMic();
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      sessionAfterMic();
+      throw e;
+    }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
     if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
@@ -103,6 +140,8 @@ export class Mic {
     }
     this.stream.getTracks().forEach((t) => t.stop());
     void this.ctx.close().catch(() => undefined);
+    if (!this.closed) sessionAfterMic();
+    this.closed = true;
   }
 }
 
@@ -209,6 +248,9 @@ class Speaker {
   // The host's voice plays through these, so how loud it is can be read (level).
   private ctx?: AudioContext;
   private tap?: AnalyserNode;
+  /** The element a click started (prime), which plays every part; `tapped` once it goes through the analyser. */
+  private el?: HTMLAudioElement;
+  private tapped = false;
   private buf = new Float32Array(0);
   private via?: "host" | "browser";
   // The reply being read, in its parts, and which part is being said.
@@ -232,7 +274,24 @@ class Speaker {
 
   /** Called from a click: the audio context the host's voice is measured through (a page may not start one later, unasked). */
   prime() {
-    if (this.ctx || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
+    this.primeCtx();
+    // A phone only lets a sound start from a tap, and then lets the element that played start again by itself: this
+    // one plays a moment of silence in the click, and every part of a reply after it. A blob, which a strict CSP takes.
+    if (this.el || typeof Audio === "undefined") return;
+    try {
+      const a = new Audio();
+      const url = URL.createObjectURL(new Blob([speechWav([new Float32Array(1600)], 16000) as BlobPart], { type: "audio/wav" }));
+      a.src = url;
+      void a.play().catch(() => undefined).finally(() => URL.revokeObjectURL(url));
+      this.el = a;
+    } catch {
+      /* each part in an element of its own, then */
+    }
+  }
+
+  private primeCtx() {
+    if (this.ctx) return;
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (typeof Ctx !== "function") return;
     try {
@@ -400,17 +459,20 @@ class Speaker {
     return new Promise((resolve, reject) => {
       if (gen !== this.gen) return resolve();
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
-      const a = new Audio(url);
+      const a = this.el ?? new Audio();
+      a.src = url;
       a.playbackRate = this.rate;
       this.audio = a;
       // Through the analyser, so the orb moves with it; only while the context runs (a suspended one would play nothing).
-      if (this.ctx?.state === "running" && this.tap) {
+      // The click's element goes through it once, for good.
+      if (this.ctx?.state === "running" && this.tap && !(a === this.el && this.tapped)) {
         try {
           this.ctx.createMediaElementSource(a).connect(this.tap);
+          if (a === this.el) this.tapped = true;
         } catch {
           /* plays as it is */
         }
-      }
+      } else if (a === this.el && this.tapped && this.ctx?.state === "suspended") void this.ctx.resume().catch(() => undefined);
       const finish = () => {
         URL.revokeObjectURL(url);
         resolve();

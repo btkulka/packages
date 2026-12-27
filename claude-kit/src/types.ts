@@ -116,7 +116,7 @@ export interface ChatState {
   agent?: string;
   agentModels?: { value: string; name: string; efforts?: AgentEffort[] }[];
   id: string;
-  /** Its chip: the name it was given, or its first message's first line ("New chat" until then). */
+  /** Its chip: the name it was given, else the app's summary of its first message (the host's `nameChat`) or that message's first line ("New chat" until then). */
   title: string;
   /** What it was started from, when that wasn't the chat itself: the page asked about. */
   about?: string;

@@ -11,6 +11,11 @@ import type { MenuItem } from "./primitives.js";
 const HOLD_MS = 480;
 const SLOP = 10;
 
+/** Presses something inside has taken for its own menu: a picture's in a reply isn't also the reply's. */
+const taken = new WeakSet<Event>();
+/** Whether it happened in the element itself: React also passes on events from menus drawn in the portal. */
+const inside = (e: React.SyntheticEvent) => e.currentTarget.contains(e.target as Node);
+
 export interface ContextMenuBind {
   onContextMenu: (e: React.MouseEvent) => void;
   onPointerDown: (e: React.PointerEvent) => void;
@@ -52,6 +57,7 @@ export function useContextMenu(items: () => MenuItem[], onSelect: (item: MenuIte
 
   const bind: ContextMenuBind = {
     onContextMenu: (e) => {
+      if (!inside(e)) return;
       e.preventDefault();
       e.stopPropagation();
       drop();
@@ -62,7 +68,8 @@ export function useContextMenu(items: () => MenuItem[], onSelect: (item: MenuIte
     },
     onPointerDown: (e) => {
       held.current = false;
-      if (e.pointerType === "mouse") return;
+      if (e.pointerType === "mouse" || !inside(e) || taken.has(e.nativeEvent)) return;
+      taken.add(e.nativeEvent);
       drop();
       const { clientX: x, clientY: y } = e;
       hold.current = {

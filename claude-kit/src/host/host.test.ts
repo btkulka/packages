@@ -72,6 +72,7 @@ function setup(
     commands?: SlashCommandLike[];
     augment?: ChatHostOptions["augment"];
     augmentMs?: number;
+    nameChat?: ChatHostOptions["nameChat"];
     voice?: ChatHostOptions["voice"];
     signIn?: () => Promise<string | void>;
     signOut?: () => Promise<string | void>;
@@ -80,7 +81,7 @@ function setup(
   const dir = mkdtempSync(join(tmpdir(), "claude-kit-"));
   const { sdk, queries, tools } = fakeSdk(o);
   const events: ClaudeEvent[] = [];
-  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment, augmentMs: o.augmentMs, voice: o.voice, signIn: o.signIn, signOut: o.signOut });
+  const host = new ChatHost({ sdk: async () => sdk, dataDir: dir, app: "test/0", folder: tmpdir(), systemPrompt: "You're in a test.", blocks: o.blocks, augment: o.augment, augmentMs: o.augmentMs, nameChat: o.nameChat, voice: o.voice, signIn: o.signIn, signOut: o.signOut });
   host.on((e) => events.push(e));
   return { host, queries, events, tools, done: () => (host.dispose(), rmSync(dir, { recursive: true, force: true })) };
 }
@@ -244,6 +245,41 @@ describe("ChatHost", () => {
       await host.send("nothing tagged");
       await tick();
       assert.equal(queries.at(-1)!.got.at(-1)!.message.content, "nothing tagged");
+    } finally {
+      done();
+    }
+  });
+  it("calls a chat by the app's summary of its first message, unless it's named meanwhile", async () => {
+    const asked: string[] = [];
+    let answer: (name: string | undefined) => void = () => undefined;
+    let fail: () => void = () => undefined;
+    const { host, events, done } = setup({ nameChat: (t) => (asked.push(t), new Promise((ok, no) => ((answer = ok), (fail = () => no(new Error("no"))))) ) });
+    try {
+      const long = "the build has been failing since this morning, can you look";
+      await host.send(long);
+      const id = host.state().current;
+      assert.equal(host.chatState(id).title, long);
+      answer("Failing build");
+      await tick();
+      assert.equal(host.chatState(id).title, "Failing build");
+      assert.ok(events.some((e) => e.type === "chat" && e.payload.title === "Failing build"));
+      await host.send("and another long message that isn't the first of the chat");
+      assert.deepEqual(asked, [long]);
+      // A blank name asks again; one given before the answer stands.
+      host.configure(id, { title: " " });
+      assert.equal(asked.length, 2);
+      host.configure(id, { title: "Mine" });
+      answer("Theirs");
+      await tick();
+      assert.equal(host.chatState(id).title, "Mine");
+      host.configure(id, { title: " " });
+      fail();
+      await tick();
+      assert.equal(host.chatState(id).title, long);
+      // Short enough to be its own name.
+      host.newChat({ text: "fix the build" });
+      await tick();
+      assert.equal(asked.length, 3);
     } finally {
       done();
     }
