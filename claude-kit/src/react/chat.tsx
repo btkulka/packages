@@ -173,6 +173,9 @@ const Thumbs = ({ pics }: { pics: NonNullable<Extract<ChatItem, { kind: "you" }>
   </div>
 );
 
+/** How far down the log a message sent starts to hold its top: where the held one is drawn (.ck-stuck__bar's padding-top), so it takes over without a jump. */
+const STUCK_TOP = 8;
+
 /** The fields a row draws from. */
 const DRAWN = ["kind", "id", "text", "name", "detail", "state", "result", "error", "at", "from", "to"] as const;
 
@@ -199,7 +202,7 @@ const Row = memo(
     const ui = useUi();
     if (item.kind === "you" && (item.images || item.files || item.from || item.context))
       return (
-        <div className="ck-mine">
+        <div className="ck-mine" data-you={item.id}>
           {item.images && <Thumbs pics={item.images} />}
           {item.files && <FileChips files={item.files} ui={ui} />}
           {item.text && <div className="ck-you">{item.text}</div>}
@@ -218,7 +221,7 @@ const Row = memo(
       );
     if (item.kind === "you")
       return (
-        <div className="ck-you">
+        <div className="ck-you" data-you={item.id}>
           <Tagged text={item.text} />
         </div>
       );
@@ -987,24 +990,39 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
     return () => ro.disconnect();
   }, []);
 
-  // The last message sent stays at the top of the log once it has scrolled up out of view, so a long reply
-  // keeps what it answers in sight; clicking it goes back to the message.
-  const lastYou = useMemo(() => items.findLast((it) => it.kind === "you"), [items]);
-  const lastYouId = lastYou?.id;
-  const [stuck, setStuck] = useState(false);
-  const youRow = useCallback(() => {
-    const rows = log.current?.querySelectorAll<HTMLElement>(":scope > .ck-you:not(.is-live), :scope > .ck-mine");
-    return rows?.[rows.length - 1];
-  }, []);
-  useEffect(() => {
+  // Each message sent holds the top of the log once it scrolls up there, until the next one comes up under it and
+  // pushes it off to take its place (scrolling back, the one before comes back the same way), so a long reply keeps
+  // what it answers in sight; a long one scrolls in place, and clicking it goes back to the message.
+  const [stuckId, setStuckId] = useState<string>();
+  const stuck = stuckId ? items.find((it): it is Extract<ChatItem, { kind: "you" }> => it.kind === "you" && it.id === stuckId) : undefined;
+  const stuckBox = useRef<HTMLDivElement>(null);
+  const restick = useCallback(() => {
     const el = log.current;
-    const row = youRow();
-    setStuck(false);
-    if (!el || !row) return;
-    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.bottom <= (e.rootBounds?.top ?? 0) + 1), { root: el });
-    io.observe(row);
-    return () => io.disconnect();
-  }, [lastYouId, youRow]);
+    if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    const rows = [...el.querySelectorAll<HTMLElement>(":scope > [data-you]")];
+    let at = -1;
+    while (at + 1 < rows.length && rows[at + 1].getBoundingClientRect().top - top <= STUCK_TOP) at++;
+    setStuckId(at < 0 ? undefined : rows[at].dataset.you);
+    const box = stuckBox.current;
+    const bar = box?.firstElementChild as HTMLElement | null | undefined;
+    if (!box || !bar) return;
+    // Over the log's padding (a sticky box otherwise stops inside it): flush with its top, across its whole width, and
+    // no taller than its share of the log's height. Pushed up by the next message as it arrives.
+    const { paddingTop, paddingRight } = getComputedStyle(el);
+    const vars = { "--ck-stuck-y": paddingTop, "--ck-stuck-x": paddingRight, "--ck-log-h": `${el.clientHeight}px` };
+    for (const [k, v] of Object.entries(vars)) if (box.style.getPropertyValue(k) !== v) box.style.setProperty(k, v);
+    const next = rows[at + 1];
+    const push = next ? Math.min(0, next.getBoundingClientRect().top - top - bar.offsetHeight) : 0;
+    box.style.transform = push ? `translateY(${push}px)` : "";
+  }, []);
+  const resticking = useRef(0);
+  const restickSoon = useCallback(() => {
+    cancelAnimationFrame(resticking.current);
+    resticking.current = requestAnimationFrame(restick);
+  }, [restick]);
+  useLayoutEffect(restick, [items, stuckId, restick]);
+  useEffect(() => () => cancelAnimationFrame(resticking.current), []);
 
   // Every image in the conversation, in order: the lightbox steps through them.
   const shown = useMemo(
@@ -1294,30 +1312,33 @@ export function ChatView({ chat, where = "panel", onHide }: { chat: ChatState; w
               onScroll={(e) => {
                 const el = e.currentTarget;
                 pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+                restickSoon();
               }}
             >
-              {stuck && lastYou?.kind === "you" && (
-                <div className="ck-stuck">
-                  <button
-                    type="button"
-                    className="ck-stuck__msg"
-                    title="Go to your message"
-                    onClick={() => {
-                      pinned.current = false;
-                      youRow()?.scrollIntoView({ block: "start", behavior: "smooth" });
-                    }}
-                  >
-                    {lastYou.text || (lastYou.images?.length ? "Image" : lastYou.files?.length ? "File" : "Your message")}
-                  </button>
+              {stuck && (
+                <div ref={stuckBox} className="ck-stuck">
+                  <div className="ck-stuck__bar">
+                    <div
+                      key={stuck.id}
+                      role="button"
+                      tabIndex={0}
+                      className="ck-stuck__msg"
+                      title="Go to your message"
+                      onClick={(e) => {
+                        // Not when the click was on its own scrollbar, or ended a selection of its text.
+                        if (e.nativeEvent.offsetX >= e.currentTarget.clientWidth || getSelection()?.toString()) return;
+                        pinned.current = false;
+                        log.current?.querySelector(`:scope > [data-you="${CSS.escape(stuck.id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+                      }}
+                      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), e.currentTarget.click())}
+                    >
+                      {stuck.text || (stuck.images?.length ? "Image" : stuck.files?.length ? "File" : "Your message")}
+                    </div>
+                  </div>
                 </div>
               )}
               {!items.length && chat.status !== "working" && (
                 <div className="ck-empty">
-                  {limits?.agents?.length && (
-                    <SegmentedControl label="Chat agent" value={chat.agent ?? "claude"}
-                      options={limits.agents.map(a => ({ value: a.id, label: a.name }))}
-                      onChange={agent => void t.configure(chat.id, { agent }).catch(toastError)} />
-                  )}
                   <p className="ck-headline">{chat.about ? `Ask about ${chat.about}.` : (ui.headline ?? "Ask anything, or ask for code.")}</p>
                   <p className="ck-callout ck-ink3">
                     {chat.agent ? `${name} in ${ui.showPath(chat.folder)}.` : intro ?? `Claude Code in ${ui.showPath(chat.folder)}, with your skills, CLAUDE.md files and MCP servers.`}{ui.emptyNote ? ` ${ui.emptyNote}` : ""}
