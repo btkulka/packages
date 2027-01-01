@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>macos-photos: a face in a viewfinder</title>
+  <defs>
+    <clipPath id="sq"><rect width="256" height="256" rx="57"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d1d22"/><stop offset="1" stop-color="#040405"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="128" cy="124" r="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c9c9d1" stop-opacity="0.30"/><stop offset="1" stop-color="#82828c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pool" cx="128" cy="62" r="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f7f7fa" stop-opacity="0.22"/><stop offset="1" stop-color="#c9c9d1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="face" x1="64" y1="56" x2="192" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f7f7fa"/><stop offset="0.5" stop-color="#c9c9d1"/><stop offset="1" stop-color="#82828c"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/><stop offset="0.3" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <rect width="256" height="256" fill="url(#halo)"/>
+    <ellipse cx="128" cy="214" rx="64" ry="10" fill="#000000" opacity="0.6" filter="url(#blur)"/>
+    <g transform="translate(0 8)" fill="#3b3b43"><rect x="56" y="56" width="144" height="144" rx="22"/></g>
+    <g fill="url(#face)"><rect x="56" y="56" width="144" height="144" rx="22"/></g>
+    <path d="M78 56h100a22 22 0 0 1 22 22v4H56v-4a22 22 0 0 1 22-22z" fill="#f7f7fa" fill-opacity="0.55"/>
+    <g fill="none" stroke="#3b3b43" stroke-opacity="0.6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M80 104V88a8 8 0 0 1 8-8h16"/><path d="M152 80h16a8 8 0 0 1 8 8v16"/>
+      <path d="M176 152v16a8 8 0 0 1-8 8h-16"/><path d="M104 176H88a8 8 0 0 1-8-8v-16"/>
+    </g>
+    <g fill="#3b3b43" fill-opacity="0.72"><circle cx="128" cy="118" r="17"/><path d="M98 166c0-17 13.400-27 30-27s30 10 30 27z"/></g>
+    <rect width="256" height="256" fill="url(#pool)"/>
+    <rect x="0.5" y="0.5" width="255" height="255" rx="56.5" fill="none" stroke="url(#edge)" stroke-width="1"/>
+  </g>
+</svg>
